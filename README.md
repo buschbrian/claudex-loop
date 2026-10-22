@@ -182,6 +182,8 @@ python skills/council/scripts/runner.py setup --host claude --default-guest gemi
 
 The plan-bound runner validates a successful CLI turn and a structured review; an empty output file or a session-start event cannot count as approval. The approval records the plan's path and SHA-256, so changing the plan invalidates it. Inspections also record the pre-build commit and a fingerprint of the inspected changes, including staged and untracked files; later code changes need another inspection. A resumed review must come back under the same session, or its result is refused.
 
+The inspected fingerprint covers the Git index as well as the working tree: staged blob ids and the staged diff are recorded, so staged content that the working tree no longer shows still changes the fingerprint. An inspection refuses to start while any path with staged changes differs from its working-tree content, because the eventual commit would then contain content the inspector never saw. Make the index match the working tree for those paths first; do not stage unrelated work to get past the gate.
+
 A clean structured result does not prove the model is right. The log preserves coverage, limitations and concrete evidence. Zero findings is valid; a large number of findings is not a quality score. `BLOCKED`, execution failures and exhausted round budgets are surfaced rather than converted to approval.
 
 The free-form runner used by Ask and Back and forth also reports a last-line `VERDICT:`, as a convenience. It is never called an approval and nothing is built on it.
