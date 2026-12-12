@@ -13,7 +13,15 @@ python RUNNER review --host claude --repo PROJECT --plan docs/implementation.md 
 python RUNNER review --host codex --repo PROJECT --plan docs/implementation.md --model REVIEWER_MODEL --effort REVIEWER_EFFORT
 ```
 
-Resolve the model and supported effort for each delegated role from the user's request and installed routing policy. Replace the uppercase placeholders in these examples before launch. Keep the same pair on resume. Codex review and inspection ignore user configuration, so omitting the pair leaves the isolated CLI default unresolved. Check the executable version, supported options and account access separately.
+Resolve the model and supported effort for each delegated role from the user's request and installed routing policy. Replace the uppercase placeholders in these examples before launch. Keep the same pair on resume. The runner requires both flags on review, build and inspection. Local roles and approval checks need neither. Check the executable version, supported options and account access separately.
+
+### Personal data gate
+
+Before involving Grok or Antigravity in any role, establish that the checkout, plan, feedback, prior session and all data in scope are personal. Only then add `--data-scope personal` on every turn, including resumes and delegated builds from Antigravity. If scope is unknown, City or mixed, stay with Claude and Codex. They also accept `--data-scope city` and `--data-scope mixed` for the record. Never reclassify a task to get past a refusal.
+
+The personal route requires a Git checkout. The runner checks resolved input and artifact paths, enclosing checkouts, common Git directories and local remote URLs. Known City names, ambiguous work utilities in `PROTECTED_NAMES` and Obsidian vaults override a personal declaration. A renamed copy without identifying metadata or pasted text can escape these checks. The host must still check the content and choose a suitable session before opening it. The runner cannot govern direct CLI calls or a session already open.
+
+### Dispatch and evidence
 
 For `build`, `--provider` must match the resolved builder. Select a different builder with `--builder`, which also selects the opposite inspector; overriding only the provider is rejected before launch.
 
@@ -22,6 +30,8 @@ If PATH resolves to an older CLI than the host app uses, pass `--cli ABSOLUTE_EX
 Each call prints its unique artifact directory immediately before launch. It contains `prompt.txt`, `command.json`, `stdout.txt`, `stderr.txt` and `result.json`. Persist it using `--artifacts PATH` outside the target checkout if needed; the default uses a private directory under the system temp directory. Do not use a shared fixed verdict filename. Do not commit diagnostics: they may include private code or plans.
 
 After completion, read `result.json`; inspect diagnostics on failure. An exit code of zero means a valid completed turn, **not APPROVED**: the verdict may be REVISE or BLOCKED. Never infer success from the existence of an output file or a session-start event. Do not reuse the last successful result after a failed newer round.
+
+Each finalized turn writes `evidence.json` beside the private result. Use it to summarize the plan hash, initial HEAD when available, inspected or built snapshot, requested and reported model details, timing and verdict. Failed turns and builds have no verdict. Only `result.json` can authorize a build or resume. Keep both files private. Record actual proof commands and outcomes separately in the review log. A builder report still requires independent verification.
 
 Once a running result has been created, handled preparation errors (for example, an unreadable feedback file) are recorded as failed results too. This is not crash recovery: abrupt termination of the runner can still leave a running record that the host must reconcile.
 
@@ -59,8 +69,8 @@ Primary references: [Claude programmatic usage](https://code.claude.com/docs/en/
 ## Grok as reviewer or inspector
 
 ```bash
-python RUNNER review --host claude --provider grok --repo PROJECT --plan docs/implementation.md --model REVIEWER_MODEL --effort REVIEWER_EFFORT
-python RUNNER inspect --host claude --provider grok --repo PROJECT --plan docs/implementation.md --base PRE_BUILD_COMMIT --model INSPECTOR_MODEL --effort INSPECTOR_EFFORT
+python RUNNER review --host claude --provider grok --data-scope personal --repo PROJECT --plan docs/implementation.md --model REVIEWER_MODEL --effort REVIEWER_EFFORT
+python RUNNER inspect --host claude --provider grok --data-scope personal --repo PROJECT --plan docs/implementation.md --base PRE_BUILD_COMMIT --model INSPECTOR_MODEL --effort INSPECTOR_EFFORT
 ```
 
 Grok accepts `low`, `medium`, `high` and `xhigh`. The runner gives it `read_file`, `grep` and `list_dir` only, removes MCP tool access, web search and subagents, uses the `read-only` sandbox profile, turns off cross-session memory (`--no-memory`), and turns off Claude/Cursor compatibility scanning for the call. It drops inherited `GROK_FOLDER_TRUST` and `GROK_MEMORY`, which could ungate folder trust or force memory on. Native `~/.grok/config.toml` hooks still load. `build` with `--provider grok` is refused. Resume uses the recorded `sessionId`.
@@ -70,11 +80,11 @@ The runner refuses a Grok review or inspection of a repo Grok trusts (the repo o
 ## Antigravity as host, reviewer, or inspector
 
 ```bash
-python RUNNER review --host antigravity --provider codex --repo PROJECT --plan docs/implementation.md --model REVIEWER_MODEL --effort REVIEWER_EFFORT
-python RUNNER review --host antigravity --provider claude --repo PROJECT --plan docs/implementation.md --model REVIEWER_MODEL --effort REVIEWER_EFFORT
-python RUNNER review --host antigravity --provider grok --repo PROJECT --plan docs/implementation.md --model REVIEWER_MODEL --effort REVIEWER_EFFORT
-python RUNNER review --host claude --provider antigravity --repo PROJECT --plan docs/implementation.md --model REVIEWER_MODEL --effort REVIEWER_EFFORT
-python RUNNER inspect --host claude --provider antigravity --repo PROJECT --plan docs/implementation.md --base PRE_BUILD_COMMIT --model INSPECTOR_MODEL --effort INSPECTOR_EFFORT
+python RUNNER review --host antigravity --provider codex --data-scope personal --repo PROJECT --plan docs/implementation.md --model REVIEWER_MODEL --effort REVIEWER_EFFORT
+python RUNNER review --host antigravity --provider claude --data-scope personal --repo PROJECT --plan docs/implementation.md --model REVIEWER_MODEL --effort REVIEWER_EFFORT
+python RUNNER review --host antigravity --provider grok --data-scope personal --repo PROJECT --plan docs/implementation.md --model REVIEWER_MODEL --effort REVIEWER_EFFORT
+python RUNNER review --host claude --provider antigravity --data-scope personal --repo PROJECT --plan docs/implementation.md --model REVIEWER_MODEL --effort REVIEWER_EFFORT
+python RUNNER inspect --host claude --provider antigravity --data-scope personal --repo PROJECT --plan docs/implementation.md --base PRE_BUILD_COMMIT --model INSPECTOR_MODEL --effort INSPECTOR_EFFORT
 ```
 
 When `--host antigravity` is used, there is no single opposite provider, so pass `--provider claude|codex|grok` on `review` and when inspecting Antigravity's own edits. When delegating builds from an Antigravity host, pass `--builder claude` or `--builder codex`; `inspect` then defaults to the opposite build provider unless overridden with `--provider`.

@@ -5,7 +5,7 @@ description: "Recommend a model and a scoped handoff for a task in Claude Code, 
 
 # Claudex Route
 
-Choose a useful next step for the task: keep it with the current agent, obtain a second opinion, investigate a blocker, or delegate a bounded piece of work. Give a brief recommendation before any requested execution. This skill is self-contained and does not start Claudex Loop, require a formal plan, or create review logs.
+Choose a useful next step for the task: keep it with the current agent, obtain a second opinion, investigate a blocker, or delegate a bounded piece of work. Give a brief recommendation before any requested execution. Recommendations and briefs are self-contained. A single handoff can use the shared runner without starting a full development loop.
 
 ## Understand the job
 
@@ -54,7 +54,9 @@ Use the installed `claudex-prefs` handoff brief when available. Otherwise includ
 
 ## Execute one handoff when requested
 
-Use the selected provider's CLI from the correct project directory, explicitly selecting the recommended or requested model and supported effort for that call. Check the actual binary's version and help; consult the relevant official [Codex non-interactive guide](https://learn.chatgpt.com/docs/non-interactive-mode) or [Claude programmatic guide](https://code.claude.com/docs/en/headless) if needed. Avoid changing global defaults, installing software, or switching models silently to make a call succeed.
+When Grok or Antigravity participates in any role, use the [shared runner](../claudex-loop/references/runtime.md#personal-data-gate) for a single supported turn. Verify the project and all inputs before passing `--data-scope personal`. If the runner is unavailable, refuses the scope or cannot express the task, stop at a safe brief. Never retry via a direct CLI.
+
+For a Claude and Codex handoff, use the selected provider's CLI from the correct project directory, explicitly selecting the recommended or requested model and supported effort for that call. Check the actual binary's version and help; consult the relevant official [Codex non-interactive guide](https://learn.chatgpt.com/docs/non-interactive-mode) or [Claude programmatic guide](https://code.claude.com/docs/en/headless) if needed. Avoid changing global defaults, installing software, or switching models silently to make a call succeed.
 
 Send the same brief through stdin or a safely handled file. Never interpolate arbitrary prompts into shell commands. For inspection include the comparison baseline and committed, staged, unstaged and untracked changes. Use one writer per task.
 

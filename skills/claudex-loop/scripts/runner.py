@@ -7,12 +7,14 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
 import time
+from urllib.parse import unquote
 import uuid
 
 
@@ -126,6 +128,50 @@ def git(repo: Path, *args: str) -> bytes:
     if result.returncode:
         raise RunError(result.stderr.decode("utf-8", errors="replace").strip())
     return result.stdout
+
+
+# Include former repository names and ambiguous GIS utilities used for City work.
+PROTECTED_NAMES = {
+    "agol-python-scripts", "arcgis-inventory", "attachment-loader-arcpy",
+    "parcel-lookup-nomap", "pdf-gis-extract", "static-maps", "thumbnail-creator-agol",
+    "thumbnails", "05 meetings", "06 people",
+}
+
+
+def protected_source(value: str) -> bool:
+    for part in re.split(r"[/\\:?#]", unquote(value).casefold()):
+        name = part.removesuffix(".git")
+        if (name in PROTECTED_NAMES or "millcreek" in name
+                or name.endswith(("'s vault", "’s vault", "-vault-backup"))):
+            return True
+    return False
+
+
+def require_personal_inputs(repo: Path, inputs: list[Path], scope: str | None) -> None:
+    """Check paths and local Git metadata before reading any handoff body."""
+    if scope != "personal":
+        raise RunError("Grok and Antigravity require --data-scope personal for the entire handoff.")
+    if not (repo / ".git").exists() or any(k in os.environ for k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")):
+        raise RunError("Personal-only providers require an identifiable Git checkout without Git path overrides.")
+    roots = set()
+    for path in [repo, *inputs]:
+        if protected_source(str(path)):
+            raise RunError("City or mixed vault path. Grok and Antigravity are unavailable.")
+        for parent in (path, *path.parents):
+            if (parent / ".obsidian").is_dir():
+                raise RunError("Vault source. Grok and Antigravity are unavailable.")
+            if (parent / ".git").exists():
+                roots.add(parent)
+    for root in roots:
+        try:
+            common_dir = git(root, "rev-parse", "--git-common-dir").rstrip(b"\n")
+            common = (root / os.fsdecode(common_dir)).resolve(strict=True)
+            remotes = git(root, "remote", "-v").decode().splitlines()
+        except (RunError, OSError, ValueError, subprocess.SubprocessError):
+            raise RunError("Cannot verify personal repository metadata. Refusing handoff.") from None
+        urls = (line.split("\t")[-1].rsplit(" ", 1)[0] for line in remotes)
+        if protected_source(str(common)) or any(map(protected_source, urls)):
+            raise RunError("City or mixed vault repository. Grok and Antigravity are unavailable.")
 
 
 def snapshot(repo: Path, base: str) -> dict:
@@ -439,7 +485,8 @@ def parse_result(provider: str, mode: str, run_dir: Path, expected_session=None)
 
 
 def check_approval(record: dict, plan: Path, repo: Path, plan_body: bytes | None = None) -> None:
-    if (record.get("status") != "completed" or record.get("mode") != "review"
+    if (not isinstance(record, dict) or not isinstance(record.get("response"), dict)
+            or record.get("status") != "completed" or record.get("mode") != "review"
             or record.get("response", {}).get("verdict") != "APPROVED"):
         raise RunError("A completed APPROVED plan review is required.")
     if record.get("repo") != str(repo) or record.get("plan") != str(plan):
@@ -451,6 +498,8 @@ def check_approval(record: dict, plan: Path, repo: Path, plan_body: bytes | None
 def previous_record(path: Path, repo: Path, plan: Path, provider: str, mode: str,
                     model, effort) -> dict:
     record = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(record, dict) or (mode == "build" and not record.get("base")):
+        raise RunError("Invalid resume record. Start fresh.")
     for key, expected in {"repo": str(repo), "plan": str(plan), "provider": provider,
                           "mode": mode, "requested_model": model,
                           "requested_effort": effort, "status": "completed"}.items():
@@ -461,6 +510,25 @@ def previous_record(path: Path, repo: Path, plan: Path, provider: str, mode: str
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
         raise RunError("Resume record has no valid session UUID.") from exc
     return record
+
+
+def evidence(record: dict) -> dict:
+    """Keep free text, paths, session IDs and raw diagnostics in the private result."""
+    review = record["response"] if record["status"] == "completed" and record["mode"] != "build" else {}
+    snapshot = record.get("snapshot") or {}
+    return {
+        "schema_version": 1,
+        **{key: record.get(key) for key in (
+            "mode", "status", "provider", "data_scope", "requested_model", "requested_effort",
+            "effective_model", "effective_effort", "observed_models", "plan_sha256", "head",
+            "started_at", "elapsed_seconds", "exit_code", "unreviewed_spec",
+        )},
+        "base": snapshot.get("base"), "snapshot_sha256": snapshot.get("sha256"),
+        "verdict": review.get("verdict"),
+        "finding_count": len(review["findings"]) if review else None,
+        "limitation_count": len(review["limitations"]) if review else None,
+        "verification": "host_verification_required",
+    }
 
 
 def run(args) -> int:
@@ -481,8 +549,24 @@ def run(args) -> int:
     if provider == "antigravity" and args.mode == "build":
         raise RunError("Antigravity reviews and inspects via agy only; build in the host Antigravity "
                        "session or choose claude/codex to build.")
-    if provider == "grok" and args.mode in ("review", "inspect"):
-        grok_repo_untrusted(repo)
+    root = Path(args.artifacts).resolve() if args.artifacts else Path(tempfile.gettempdir()).resolve()
+    feedback_path = Path(args.feedback).resolve() if args.feedback else None
+    personal_only = bool({args.host, roles["builder"], provider} & {"grok", "antigravity"})
+    if args.mode != "check":
+        if personal_only:
+            inputs = [plan, root]
+            if feedback_path:
+                inputs.append(feedback_path)
+            inputs.extend(Path(p).resolve(strict=True) for p in (args.resume, args.approval) if p)
+            require_personal_inputs(repo, inputs, args.data_scope)
+        if (not args.model or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._:/+@-]*", args.model)
+                or args.model.upper() in {"DEFAULT", "MODEL", "REVIEWER_MODEL", "INSPECTOR_MODEL", "BUILDER_MODEL"}
+                or not args.effort):
+            raise RunError("Pass a resolved --model and explicit --effort for each delegated turn.")
+        if provider == "grok":
+            if args.effort == "max":
+                raise RunError("Grok supports effort up to xhigh.")
+            grok_repo_untrusted(repo)
     if args.mode in ("review", "inspect"):
         roles["reviewer" if args.mode == "review" else "inspector"] = provider
     if args.mode == "review" and provider == args.host:
@@ -492,7 +576,11 @@ def run(args) -> int:
     if args.mode == "build" and provider != roles["builder"]:
         raise RunError("Build provider must match the builder. Use --builder to change both roles.")
     # Bind approval and the dispatched work order to the same captured bytes.
+    if not plan.is_file():
+        raise RunError("--plan must be a regular file.")
     plan_body = plan.read_bytes()
+    if not plan_body.decode("utf-8-sig", errors="replace").strip():
+        raise RunError("Provide a nonempty plan.")
     if args.mode == "check":
         if not args.approval:
             raise RunError("check requires --approval result.json.")
@@ -503,6 +591,8 @@ def run(args) -> int:
         raise RunError("Inspection requires --base and a fresh session (no --resume).")
     previous = (previous_record(Path(args.resume), repo, plan, provider, args.mode,
                                 args.model, args.effort) if args.resume else None)
+    if personal_only and previous and previous.get("data_scope") != "personal":
+        raise RunError("Prior session lacks personal scope. Start fresh.")
     before = snapshot(repo, args.base) if args.mode == "inspect" else None
     if before and before["divergent_index"]:
         raise RunError("Staged content differs from the working tree for: "
@@ -516,19 +606,28 @@ def run(args) -> int:
         args.base = previous["base"] if previous else head
         if previous and (head != args.base or previous.get("snapshot") != snapshot(repo, args.base)):
             raise RunError("Checkout changed since the previous build. Inspect intervening work before continuing.")
+        if args.approval and args.unreviewed_spec:
+            raise RunError("Choose either --approval or --unreviewed-spec.")
         if args.approval:
-            check_approval(json.loads(Path(args.approval).read_text(encoding="utf-8")), plan, repo, plan_body)
+            approval = json.loads(Path(args.approval).read_text(encoding="utf-8"))
+            check_approval(approval, plan, repo, plan_body)
+            if personal_only and approval.get("data_scope") in ("city", "mixed"):
+                raise RunError("Approval covers City or mixed data. Refusing personal handoff.")
         elif not args.unreviewed_spec:
             raise RunError("Supply --approval, or explicitly --unreviewed-spec for a standalone work order.")
-        if not args.proof:
+        if not args.proof or not args.proof.strip():
             raise RunError("Build requires --proof with the agreed verification command.")
-    root = Path(args.artifacts).resolve() if args.artifacts else Path(tempfile.gettempdir())
+    if args.mode != "build":
+        revision = subprocess.run(["git", "rev-parse", "--verify", "HEAD"], cwd=repo, capture_output=True, timeout=30)
+        head = revision.stdout.decode().strip() if revision.returncode == 0 else None
     if root == repo or repo in root.parents:
         raise RunError("Keep run artifacts outside the target checkout so they do not contaminate its diff.")
     root.mkdir(parents=True, exist_ok=True)
     run_dir = Path(tempfile.mkdtemp(prefix="claudex-", dir=root))
     record = {"status": "running", "mode": args.mode, "provider": provider, "roles": roles,
               "repo": str(repo), "plan": str(plan), "plan_sha256": digest(plan_body),
+              "data_scope": args.data_scope, "head": head,
+              "unreviewed_spec": args.unreviewed_spec if args.mode == "build" else None,
               "requested_model": args.model, "requested_effort": args.effort,
               "base": args.base, "snapshot": before, "previous": args.resume,
               "started_at": time.time(), "artifacts": str(run_dir)}
@@ -563,8 +662,11 @@ def run(args) -> int:
             diff = git(repo, "diff", "--no-ext-diff", "--no-textconv", before["base"], "--").decode("utf-8", errors="replace")
             prompt += "\nCHANGE MANIFEST (read every added/changed file; deleted files are in diff):\n"
             prompt += json.dumps(before, ensure_ascii=False) + "\nTRACKED DIFF:\n" + diff
-        if args.feedback:
-            prompt += "\nHOST DISPOSITIONS / FIX REQUEST:\n" + Path(args.feedback).read_text(encoding="utf-8")
+        if feedback_path:
+            feedback = feedback_path.read_text(encoding="utf-8-sig")
+            if not feedback.strip():
+                raise RunError("Provide nonempty feedback.")
+            prompt += "\nHOST DISPOSITIONS / FIX REQUEST:\n" + feedback
         (run_dir / "prompt.txt").write_text(prompt, encoding="utf-8", newline="")
         prefix = cli_prefix(provider, args.cli)
         version = subprocess.run(prefix + ["--version"], capture_output=True, timeout=30)
@@ -575,7 +677,7 @@ def run(args) -> int:
         argv = prefix + command(provider, args.mode, run_dir, args.model, args.effort,
                                 previous["session_id"] if previous else None, plan)
         save(run_dir / "command.json", argv)
-        print(json.dumps({"provider": provider, "model": args.model or "CLI default (unresolved)",
+        print(json.dumps({"provider": provider, "model": args.model,
                           "mode": args.mode, "artifacts": str(run_dir)}), flush=True)
         env = ({**{k: v for k, v in os.environ.items() if k not in GROK_REVIEW_DROP}, **GROK_REVIEW_ENV}
                if provider == "grok" else None)
@@ -598,6 +700,7 @@ def run(args) -> int:
         record.update(status="failed", error=str(exc))
     record["elapsed_seconds"] = round(time.time() - record["started_at"], 2)
     save(run_dir / "result.json", record)
+    save(run_dir / "evidence.json", evidence(record))
     # ASCII escapes: a cp1252/cp949 stdout must not turn a completed round into exit 1 (#31).
     print(json.dumps(record, indent=2))
     return 0 if record["status"] == "completed" else 1
@@ -613,7 +716,9 @@ def main(argv=None) -> int:
                         help="Override the reviewer or inspector; grok and antigravity are opt-in and never build.")
     parser.add_argument("--repo", default=".")
     parser.add_argument("--plan", default="PLAN.md")
-    parser.add_argument("--model", help="Explicit model override; omitted means provider CLI default.")
+    parser.add_argument("--data-scope", choices=("personal", "city", "mixed"),
+                        help="Classify all inputs. Grok and Antigravity require personal scope.")
+    parser.add_argument("--model", help="Resolved model ID. Required with --effort for delegated turns.")
     parser.add_argument("--cli", help="Absolute CLI executable path when PATH resolves to an older installation.")
     parser.add_argument("--effort", choices=("low", "medium", "high", "xhigh", "max"))
     parser.add_argument("--resume", help="Prior successful result.json, never a guessed session or --last.")

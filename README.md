@@ -11,7 +11,7 @@ This repository contains separate skills for choosing a model, making a one-off 
 
 | Skill | Use it for | Dependencies |
 |---|---|---|
-| [`claudex-route`](skills/claudex-route/SKILL.md) | A model recommendation or one scoped handoff | Self-contained; selected CLI needed only for delegation |
+| [`claudex-route`](skills/claudex-route/SKILL.md) | A model recommendation or one scoped handoff | Self-contained advice. Personal-only provider handoffs require the shared runner |
 | [`claudex-loop`](skills/claudex-loop/SKILL.md) | Requirements, plan review, implementation, and final inspection | Both CLIs and Python 3.10+ |
 | [`codex-review`](skills/codex-review/SKILL.md) | Explicit Codex plan-review compatibility command | Shared `claudex-loop` skill |
 | [`codex-build`](skills/codex-build/SKILL.md) | Explicit Codex builder compatibility command | Shared `claudex-loop` skill |
@@ -40,7 +40,7 @@ claudex-route: Recommend a second opinion on this plan before we build.
 claudex-route: Pick a suitable model and have it diagnose this failing test read-only.
 ```
 
-Ask for a [handoff brief](skills/claudex-route/SKILL.md#prepare-a-handoff) when moving to a fresh session. Preparing a brief launches no CLI. Route works without Python. A delegated run requires the selected CLI and account access. Use Loop for repeated review, approval bound to a plan, implementation and independent inspection.
+Ask for a [handoff brief](skills/claudex-route/SKILL.md#prepare-a-handoff) when moving to a fresh session. Preparing a brief launches no CLI. Advice and briefs work without Python. A delegated run requires the selected CLI and account access. Grok and Antigravity handoffs use the shared runner and its [personal data gate](skills/claudex-loop/references/runtime.md#personal-data-gate). Use Loop for repeated review, approval bound to a plan, implementation and independent inspection.
 
 ## The Claudex Loop workflow
 
@@ -64,7 +64,7 @@ flowchart LR
 
 The user controls consequential decisions and authorization. A request to review a plan does not authorize implementation. A request to plan and implement does not need redundant build approval. Commits, pushes and publication follow the user's existing instructions.
 
-`PLAN.md` records what to build; `PLAN-REVIEW-LOG.md` records the findings, dispositions, models, proof and remaining uncertainty. Both paths are configurable. Detailed CLI diagnostics live in a unique directory outside the target checkout.
+`PLAN.md` records what to build; `PLAN-REVIEW-LOG.md` records the findings, dispositions, models, proof and remaining uncertainty. Both paths are configurable. The runner requires explicit `--model` and `--effort` on every delegated turn. Grok and Antigravity also require `--data-scope personal` for the entire handoff. Each finalized run keeps a compact `evidence.json` alongside private diagnostics outside the checkout. Record host verification separately.
 
 ## Install
 

@@ -19,7 +19,7 @@ Identify the actual host from your runtime, not PATH, installed skills, model-na
 
 Honor `builder=claude|codex` (or `builder=antigravity` when Antigravity is the host and implements directly). The inspector is always another provider. The host remains coordinator even when another provider builds. To swap the planner, start the conversation in the other host; do not pretend a CLI reviewer is the user's planning conversation.
 
-Check the repository, plan and data before any handoff. Exclude City work and mixed vault material from Grok and Antigravity. Read installed `claudex-prefs` before selecting models or budgets. Follow its pointer to the global difficulty ladder. Keep the current host model and honor explicit requests within provider and data restrictions. Without preferences, use [Claudex Route](../claudex-route/SKILL.md#select-a-practical-candidate) for selection only.
+Check the repository, plan and data before any handoff. Exclude City work and mixed vault material from Grok and Antigravity. Whenever either participates, verify personal scope for the repository and all inputs before adding `--data-scope personal` to every runner turn, including resumes. Stop on a scope refusal. Read installed `claudex-prefs` before selecting models or budgets. Follow its pointer to the global difficulty ladder. Keep the current host model and honor explicit requests within provider and data restrictions. Without preferences, use [Claudex Route](../claudex-route/SKILL.md#select-a-practical-candidate) for selection only.
 
 Resolve each delegated role's model and supported effort before launch. Verify the executable, version and access. Pass `--model` and `--effort` explicitly and preserve both on resume. Report requested, client-effective and provider-observed values separately when available. A failed call gives no verdict and never authorizes substitution. Fable requires explicit selection and established access. Never spawn Fable subagents.
 
@@ -76,7 +76,7 @@ With `mode=review`, load the supplied plan, fill only material gaps with the use
 
 ## Phase 2 — Independent plan review
 
-Use the shared runner in `review` mode with the actual `--host`, resolved `--plan` and the resolved `--model` and `--effort`. First round creates a session. Further rounds use `--resume <previous-successful-result.json>` with the same provider/model/effort and a host-authored `--feedback` file containing dispositions. Never use a guessed session id, `--last`, or a build session as a reviewer.
+Use the shared runner in `review` mode with the actual `--host`, resolved `--plan` and the resolved `--model` and `--effort`. Read the full result before logging the verdict. Use the adjacent `evidence.json` for the revision, model and timing fields. Log actual host checks separately. First round creates a session. Further rounds use `--resume <previous-successful-result.json>` with the same provider/model/effort and a host-authored `--feedback` file containing dispositions. Never use a guessed session id, `--last`, or a build session as a reviewer.
 
 Each successful response contains a verdict, evidence-backed findings, actual coverage and limitations. Preserve the entire response and runner result path in `LOG_FILE`.
 
