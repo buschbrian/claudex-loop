@@ -1,11 +1,11 @@
 ---
 name: claudex-loop
-description: "Harden a plan with independent Claude/Codex review, then optionally build and cross-inspect it. Start in either Claude Code or Codex: the host plans and the other provider reviews. Use for claudex this plan, claudex-loop, or the legacy crucible trigger; not for trivial edits."
+description: "Harden a plan with independent Claude/Codex review, then optionally build and cross-inspect it. Start in Claude Code, Codex or Antigravity. The host plans and another provider reviews. Use for claudex this plan, claudex-loop, or the legacy crucible trigger; not for trivial edits."
 ---
 
 # Claudex Loop
 
-The current conversation owns requirements, planning and coordination. The other provider reviews the plan. Either provider can build; the provider that did not build inspects the final code in a fresh session.
+The current conversation owns requirements, planning and coordination. Another provider reviews the plan. After implementation, a fresh session with a different provider from the builder inspects the final code.
 
 ## Resolve roles once
 
@@ -19,30 +19,32 @@ Identify the actual host from your runtime, not PATH, installed skills, model-na
 
 Honor `builder=claude|codex` (or `builder=antigravity` when Antigravity is the host and implements directly). The inspector is always another provider. The host remains coordinator even when another provider builds. To swap the planner, start the conversation in the other host; do not pretend a CLI reviewer is the user's planning conversation.
 
-Model selection is independent of provider roles. Preserve the host's selected model. When installed, read `claudex-prefs` and select each delegated role by task difficulty; otherwise use the task-fit guidance in [claudex-route](../claudex-route/SKILL.md). Use Luna for mechanical Codex work; GPT-6.1 Sol or Sonnet 5.5 for bounded builds and routine review; Astra or Opus 5.5 for consequential review and ambiguous work. Reserve Fable 5.1 for explicitly selected, exceptionally demanding work with established access.
+Check the repository, plan and data before any handoff. Exclude City work and mixed vault material from Grok and Antigravity. Read installed `claudex-prefs` before selecting models or budgets. Follow its pointer to the global difficulty ladder. Keep the current host model and honor explicit requests within provider and data restrictions. Without preferences, use [Claudex Route](../claudex-route/SKILL.md#select-a-practical-candidate) for selection only.
 
-Resolve and record `reviewer_model`, `builder_model`, `inspector_model` and each supported `*_effort` before invoking the corresponding CLI; map them to the runner's `--model` and `--effort`. Repeat the same pair on resumed rounds. Codex review/inspect calls ignore user configuration, so they do not inherit `config.toml` model defaults. Verify the actual executable version and model access; Sonnet 5.5 needs Claude Code 2.1.284+. A model in the host UI does not prove which model a separate CLI will use. Report requested and observed model information separately; report any unresolved CLI default honestly. Never silently fall back to another model/provider on a failure.
+Resolve each delegated role's model and supported effort before launch. Verify the executable, version and access. Pass `--model` and `--effort` explicitly and preserve both on resume. Report requested, client-effective and provider-observed values separately when available. A failed call gives no verdict and never authorizes substitution. Fable requires explicit selection and established access. Never spawn Fable subagents.
 
 Read [the runtime reference](references/runtime.md) before launching a CLI. Resolve its runner relative to this installed SKILL.md, never relative to the project being reviewed. Use absolute paths when launching it.
 
 If the user supplies `codex_cli`, `claude_cli`, `grok_cli` or `agy_cli`, map the selected provider's executable path to `--cli`. A host app can have a newer working binary than the CLI on PATH; verify the path and version without silently changing global installation or configuration.
 
-Grok is an opt-in third reviewer, never a host or builder. Honor `reviewer=grok` or `inspector=grok` by passing `--provider grok` to that `review` or `inspect` call; otherwise keep the default Claude/Codex pairing. Use `--model grok-4.7` with `--effort high`, or `xhigh` for consequential review. Grok runs outside the approved vendors for city work: use it only on personal repositories and personal data, and refuse it for a city repository. Grok reviews read-only, without MCP servers, web search, subagents, memory or Claude/Cursor compatibility sources. The runner refuses a repo Grok trusts, because its own rules, skills and hooks would load; use claude or codex there.
+Grok is an opt-in third reviewer, never a host or builder. Honor `reviewer=grok` or `inspector=grok` by passing `--provider grok` to that `review` or `inspect` call; otherwise follow the host table. Grok runs outside the approved vendors for city work: use it only on personal repositories and personal data, and refuse it for a city repository. Grok reviews read-only, without MCP servers, web search, subagents, memory or Claude/Cursor compatibility sources. The runner refuses a repo Grok trusts, because its own rules, skills and hooks would load; use claude or codex there.
 
 Antigravity (`agy`) is also supported as a personal-only host (`--host antigravity`, calling `claude`, `codex`, or `grok`) and as an opt-in reviewer or inspector (`reviewer=antigravity` or `inspector=antigravity`, passing `--provider antigravity` to `review` or `inspect`). Antigravity runs Google models outside the city's approved vendors: use it only on personal repositories and personal data, and refuse it for a city repository. Delegated `build` via `agy` is refused; build in the host Antigravity session or delegate builds to `claude` or `codex`.
 
 ## Tunables
 
-| Argument | Default | Meaning |
+Use the user's explicit limits, then installed preferences, then the fallback values below. Track plan reviews, fix attempts and inspections separately. A project's repair limit applies across agents and workarounds. At that limit stop and ask for direction before further repairs.
+
+| Argument | Fallback | Meaning |
 |---|---|---|
 | `PLAN_FILE` / `plan` | `PLAN.md` | Plan path used throughout, including the build handoff |
 | `LOG_FILE` / `log` | `PLAN-REVIEW-LOG.md` | Append-only transcript |
-| `rounds` / `MAX_ROUNDS` | `5` | Maximum completed plan-review rounds |
+| `rounds` / `MAX_ROUNDS` | `2` | Maximum completed plan-review rounds |
 | `builder` | host | Provider implementing the plan |
 | `research` | proportionate to task | `none`, `web`, or explicit opt-in `deep` |
 | `mode` | `full` | `full` includes recon/interview; `review` starts from an existing plan |
 | `inspect` | `on` | `off` only when the user explicitly opts out; record it |
-| `MAX_FIX_ROUNDS` | `2` | Bounded build-fix attempts before reporting or taking over |
+| `MAX_FIX_ROUNDS` | `2` | Maximum build-fix attempts across all writers |
 | `MAX_INSPECTION_ROUNDS` | `2` | Initial inspection plus one after fixes |
 
 Echo roles, paths, round limits, requested models and inspection opt-out before starting. Preserve existing authorization: a request to plan does not authorize building; a request to plan and implement does. Do authorized preparation before seeking any remaining sign-off.
@@ -74,7 +76,7 @@ With `mode=review`, load the supplied plan, fill only material gaps with the use
 
 ## Phase 2 — Independent plan review
 
-Use the shared runner in `review` mode with the actual `--host`, resolved `--plan` and optional model/effort. First round creates a session. Further rounds use `--resume <previous-successful-result.json>` with the same provider/model/effort and a host-authored `--feedback` file containing dispositions. Never use a guessed session id, `--last`, or a build session as a reviewer.
+Use the shared runner in `review` mode with the actual `--host`, resolved `--plan` and the resolved `--model` and `--effort`. First round creates a session. Further rounds use `--resume <previous-successful-result.json>` with the same provider/model/effort and a host-authored `--feedback` file containing dispositions. Never use a guessed session id, `--last`, or a build session as a reviewer.
 
 Each successful response contains a verdict, evidence-backed findings, actual coverage and limitations. Preserve the entire response and runner result path in `LOG_FILE`.
 
@@ -88,7 +90,7 @@ Stop at `MAX_ROUNDS`. Present unresolved findings and the host's position instea
 
 Present the reviewed plan, improvements and remaining limits. If implementation is not already authorized, ask for that final decision. Use the selected builder, defaulting to the host. Read [the build reference](references/build.md).
 
-The host can implement directly with its normal tools. For a different builder, use the shared runner's `build` mode. Either path must capture the pre-build commit, preserve unrelated user work, and carry the same resolved plan and verification contract.
+The host can implement directly with its normal tools. For a different builder, use the shared runner's `build` mode. Keep one writer per task. Carry the resolved plan and the installed preferences' handoff brief into the build. Include the pre-build commit, existing changes, allowed edits, proof command, previous failures and remaining repair budget. Preserve unrelated work.
 
 Run the agreed proof checks, inspect all changed files and review the result through the other provider in a **fresh** `inspect` session. Supply the pre-build commit and builder identity. Reinspection after accepted fixes also uses a fresh session. Log findings and dispositions; rerun affected proof checks after fixes.
 

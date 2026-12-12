@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -101,6 +102,31 @@ else:
         value.update(subtype='error_during_execution',is_error=True)
     print(json.dumps([{'type':'system','subtype':'init'}, value] if case == 'array' else value))
 '''
+
+
+class HandoffExamples(unittest.TestCase):
+    def test_delegated_examples_select_the_role_model_and_effort(self):
+        roles = {"review": "REVIEWER", "build": "BUILDER", "inspect": "INSPECTOR"}
+        seen = set()
+        for doc in (ROOT / "skills/claudex-loop/references").glob("*.md"):
+            for line in doc.read_text(encoding="utf-8").splitlines():
+                if not line.startswith("python RUNNER "):
+                    continue
+                args = shlex.split(line)[2:]
+                if args[0] not in roles:
+                    continue
+                seen.add(args[0])
+                role = roles[args[0]]
+                with self.subTest(doc=doc.name, command=line):
+                    for flag in ("model", "effort"):
+                        option = "--" + flag
+                        self.assertEqual(args.count(option), 1)
+                        self.assertEqual(args[args.index(option) + 1], role + "_" + flag.upper())
+                    args[args.index("--effort") + 1] = "high"
+                    with patch.object(runner, "run", return_value=0) as run:
+                        self.assertEqual(runner.main(args), 0)
+                        run.assert_called_once()
+        self.assertEqual(seen, set(roles))
 
 
 class RunnerTests(unittest.TestCase):

@@ -1,6 +1,6 @@
 ---
 name: claudex-route
-description: "Recommend a model and a scoped handoff for a task in Claude Code, Codex, or Antigravity. Use when choosing who should handle a task, seeking a second opinion, getting unstuck, or delegating focused work; execute one handoff when requested."
+description: "Recommend a model and a scoped handoff for a task in Claude Code, Codex, or Antigravity. Use for model selection, a second opinion, a paste-ready handoff to a fresh session, or one delegated task. Launch only on request."
 ---
 
 # Claudex Route
@@ -20,28 +20,21 @@ Treat a request for advice as recommendation-only. A request to route and perfor
 | Straightforward task, sufficient context, no reason to delegate | Stay with the current agent; avoid handoff overhead |
 | A consequential or ambiguous plan is ready | Ask another provider to challenge requirements, assumptions, and acceptance criteria before building |
 | An implementation is ready | Ask another provider to inspect relevant changes against requirements, including test validity |
-| Repeated attempts have failed | Give another provider the reproduction, evidence, and failed approaches; ask for a testable alternative explanation |
+| A blocker needs another perspective | Share the reproduction and failed approaches within the remaining repair budget. At the project limit, stop and ask for direction. |
 | A separable task has clear inputs and acceptance checks | Delegate that piece to a suitable smaller model and inspect its result |
 | The user wants repeated planning, revision, building, and independent inspection | Recommend Claudex Loop; load that separate skill only if the user requests that workflow |
 
-The current agent keeps the user's requirements and coordinates the work. A different provider offers another perspective, not guaranteed correctness. A cheaper delegate does not need to be a peer reviewer of the entire architecture.
+The current agent retains the requirements, checks the evidence and coordinates the work.
 
 ## Select a practical candidate
 
-Start with models available in the user's environment. The following are dated starting points (2026-10-01), not a permanent leaderboard:
-
-- **GPT-6 Luna** (`gpt-6-luna`): consider for narrow, repetitive tasks with explicit checks, such as fixtures, extraction, documentation updates, or an isolated helper.
-- **GPT-6.1 Sol** (`gpt-6.1-sol`): start at `medium` for bounded builds and investigations; consider `high` for review or interacting code paths that need more verification. This is the newer Sol model.
-- **Claude Sonnet 5.5** (`claude-sonnet-5-5`): consider `low` for mechanical work, `medium` for well-scoped engineering, and `high` for routine review or edge-case diagnosis. Claude Code requires v2.1.284+; its default is `medium`, while the Claude API default is `high`. Saved or explicit effort can override the default.
-- **GPT-6 Astra** (`gpt-6-astra`) and **Claude Opus 5.5** (`claude-opus-5-5`): candidates for consequential review, ambiguous architecture, sensitive integrations or difficult debugging. Consider `high` for these roles. Opus 5.5 requires Claude Code v2.1.280+.
-- **Claude Fable 5.1** (`claude-fable-5-1`): reserve for explicitly chosen, exceptionally demanding reasoning or long-horizon work where Opus is insufficient; establish account and subscription access first.
-- **An explicitly selected or intentionally pinned older model**: preserve it when its task fit, account access or the user's preference favors it. Cross-provider delegation is optional.
-
-When installed, read `claudex-prefs` for the user's role and difficulty ladder. Otherwise use the candidates above as recommendations. Choose a model and supported effort per handoff, preserve explicit choices, and report the requested pair. GPT-6.1 Sol does not support `none` or `minimal`. Higher effort is not an automatic response to every revision, and a failed call does not authorize switching models.
+1. Preserve the host model. Honor explicit selections within data and provider restrictions. Grok and Antigravity are personal-only. Exclude City repositories, City data and mixed vault material from both. Use Antigravity for implementation only in its own interactive host. Grok can review or inspect only.
+2. Read installed `claudex-prefs` and follow its global difficulty ladder. Without preferences, choose among verified options by scope, failure cost and difficulty of verification. Prefer a bounded assignment for mechanical work and independent scrutiny for consequential decisions.
+3. Resolve the delegated model and supported effort explicitly. Fable requires explicit selection and established access. Never spawn Fable subagents. Failed calls never authorize substitution. Same-provider feedback cannot certify cross-provider approval.
 
 Use local model listings and CLI status/help when accessible without launching a model task. Distinguish listed, authenticated, and proven runnable: none alone establishes the others. If access or the active model is unknown, make the recommendation conditional and explain what needs checking. Do not launch paid comparison calls just to choose a model.
 
-For price-sensitive choices or comparative claims, consult current official [OpenAI model information](https://developers.openai.com/api/docs/models) and [Anthropic model information](https://platform.claude.com/docs/en/models/overview). Check [Codex usage guidance](https://learn.chatgpt.com/docs/pricing) when using subscription allowances. API token prices are different from subscription usage; task costs also include context transfer, reasoning, retries, and host verification. Do not call Sol cheaper than Sonnet, claim Luna is universally stronger, or promise savings without relevant evidence. If sources cannot be checked, omit numeric claims and label the cost assumption.
+For price-sensitive choices or comparative claims, consult current official [OpenAI model information](https://developers.openai.com/api/docs/models) and [Anthropic model information](https://platform.claude.com/docs/en/models/overview). Check [Codex usage guidance](https://learn.chatgpt.com/docs/pricing) when using subscription allowances. API token prices are different from subscription usage; task costs also include context transfer, reasoning, retries, and host verification. If sources cannot be checked, omit numeric claims and label the cost assumption.
 
 ## Return a short routing brief
 
@@ -53,11 +46,17 @@ Normally use fewer than 200 words:
 
 Offer at most one alternative when it helps a real tradeoff. Do not interview the user, generate a catalog of models, or start a plan-review loop. Do not claim to have changed the current session's model; a child CLI invocation is a separate session.
 
+## Prepare a handoff
+
+For a paste prompt or a handoff to another session without execution, return the brief and stop. Write a file only when requested, using the project's handoff location and data policy. Never include secrets or private source material that the destination cannot receive.
+
+Use the installed `claudex-prefs` handoff brief when available. Otherwise include the goal and acceptance checks, repository and baseline, existing work, permitted actions, decisions, evidence, failed attempts, proof command and expected result. Always give the next action, remaining repair budget and requested output. Separate evidence already verified from checks the recipient must rerun. The receiving session should verify the revision and working tree before editing.
+
 ## Execute one handoff when requested
 
 Use the selected provider's CLI from the correct project directory, explicitly selecting the recommended or requested model and supported effort for that call. Check the actual binary's version and help; consult the relevant official [Codex non-interactive guide](https://learn.chatgpt.com/docs/non-interactive-mode) or [Claude programmatic guide](https://code.claude.com/docs/en/headless) if needed. Avoid changing global defaults, installing software, or switching models silently to make a call succeed.
 
-Pass a self-contained brief with the goal, relevant requirements and files, constraints, expected output, and verification. For debugging, include failed attempts. For code inspection, identify the comparison baseline and relevant committed, staged, unstaged, and untracked changes. The child does not inherit the conversation. Send prompt text through stdin or a safely handled file; never interpolate arbitrary prompts into shell commands.
+Send the same brief through stdin or a safely handled file. Never interpolate arbitrary prompts into shell commands. For inspection include the comparison baseline and committed, staged, unstaged and untracked changes. Use one writer per task.
 
 For review or diagnosis, use supported read-only project tools and restrict external write-capable tools too; a prompt saying "read-only" is not enforcement. If those restrictions cannot be established, return the prepared handoff and explain the limitation. For authorized edits, use scoped write permissions and preserve existing user changes; use an isolated worktree when concurrent edits would conflict. Never bypass permissions. The host pauses edits to the delegate's files while it works.
 
