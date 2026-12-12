@@ -1,7 +1,7 @@
 <div align="center">
 <img src="assets/logo.svg" alt="CLAUDEX LOOP" width="719">
 
-### Skills for working across Claude Code and Codex.
+### Skills for working across Claude Code, Codex and Antigravity.
 
 [![Stars](https://img.shields.io/github/stars/chaseai-yt/claudex-loop?style=flat&color=e8590c)](https://github.com/chaseai-yt/claudex-loop/stargazers)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
@@ -11,7 +11,7 @@ This repository contains separate skills for choosing a model, making a one-off 
 
 | Skill | Use it for | Dependencies |
 |---|---|---|
-| [`claudex-route`](skills/claudex-route/SKILL.md) | A model recommendation or one scoped handoff | Self-contained; selected CLI needed only for delegation |
+| [`claudex-route`](skills/claudex-route/SKILL.md) | A model recommendation or one scoped handoff | Self-contained advice. Personal-only provider handoffs require the shared runner |
 | [`claudex-loop`](skills/claudex-loop/SKILL.md) | Requirements, plan review, implementation, and final inspection | Both CLIs and Python 3.10+ |
 | [`codex-review`](skills/codex-review/SKILL.md) | Explicit Codex plan-review compatibility command | Shared `claudex-loop` skill |
 | [`codex-build`](skills/codex-build/SKILL.md) | Explicit Codex builder compatibility command | Shared `claudex-loop` skill |
@@ -24,10 +24,11 @@ Claudex Loop gives a plan an independent review before implementation, then give
 |---|---|---|---|---|
 | **Claude Code** | Current Claude session | Codex | Claude | Fresh Codex session |
 | **Codex** | Current Codex session | Claude | Codex | Fresh Claude session |
+| **Antigravity** | Current personal session | Explicit provider | Current session | Explicit provider for host edits |
 
-Choose either builder with `builder=claude` or `builder=codex`. The inspector follows the builder choice and always uses the other provider. If the coordinator takes over fixes, those new edits need another independent inspection. With mixed authorship, the log records who wrote and reviewed each part.
+The inspector must be independent of the builder. When the coordinator takes over fixes, get fresh inspection of those changes. For mixed authorship, log who wrote and reviewed each part. Grok and Antigravity are personal-only. Antigravity implements in its own interactive host. The runner delegates builds only to Claude or Codex.
 
-Model choices remain configurable and follow the work's difficulty. Use **GPT-6.1 Sol** or **Claude Sonnet 5.5** for bounded engineering and routine review, **GPT-6 Astra** or **Claude Opus 5.5** for consequential review and ambiguous work, and **GPT-6 Luna** for narrow mechanical Codex tasks. Reserve **Claude Fable 5.1** for explicitly selected, exceptionally demanding work with established access. Select model and supported effort explicitly for each delegated call; Codex reviewers ignore user configuration. Sonnet 5.5 requires Claude Code 2.1.284+. The host UI selection does not automatically change a separate CLI. Requested and observed model information is recorded separately, and there is no silent model/provider fallback.
+Keep the host model. Select each delegated model and supported effort from the explicit request and the installed `claudex-prefs` policy. If unavailable, follow [Route's selection guidance](skills/claudex-route/SKILL.md#select-a-practical-candidate). Report requested, effective and observed values separately. A failed call never authorizes a switch.
 
 ## Claudex Route: standalone task routing
 
@@ -39,9 +40,7 @@ claudex-route: Recommend a second opinion on this plan before we build.
 claudex-route: Pick a suitable model and have it diagnose this failing test read-only.
 ```
 
-For example, Luna may suit a focused fixture-generation task, GPT-6.1 Sol or Sonnet 5.5 a bounded implementation, and Astra or Opus 5.5 a difficult review. These are task-fit recommendations, not a fixed ranking; available models, context, verification, and current pricing matter. Staying with your current model is a valid result. Route is a self-contained instruction skill with no Python dependency; a delegated run requires the selected CLI and account access. It does not use the full loop's approval-binding runner.
-
-Claudex Route runs independently. Use **Claudex Loop** when you want repeated plan review, implementation, and independent inspection.
+Ask for a [handoff brief](skills/claudex-route/SKILL.md#prepare-a-handoff) when moving to a fresh session. Preparing a brief launches no CLI. Advice and briefs work without Python. A delegated run requires the selected CLI and account access. Grok and Antigravity handoffs use the shared runner and its [personal data gate](skills/claudex-loop/references/runtime.md#personal-data-gate). Use Loop for repeated review, approval bound to a plan, implementation and independent inspection.
 
 ## The Claudex Loop workflow
 
@@ -65,7 +64,7 @@ flowchart LR
 
 The user controls consequential decisions and authorization. A request to review a plan does not authorize implementation. A request to plan and implement does not need redundant build approval. Commits, pushes and publication follow the user's existing instructions.
 
-`PLAN.md` records what to build; `PLAN-REVIEW-LOG.md` records the findings, dispositions, models, proof and remaining uncertainty. Both paths are configurable. Detailed CLI diagnostics live in a unique directory outside the target checkout.
+`PLAN.md` records what to build; `PLAN-REVIEW-LOG.md` records the findings, dispositions, models, proof and remaining uncertainty. Both paths are configurable. The runner requires explicit `--model` and `--effort` on every delegated turn. Grok and Antigravity also require `--data-scope personal` for the entire handoff. Each finalized run keeps a compact `evidence.json` alongside private diagnostics outside the checkout. Record host verification separately.
 
 ## Install
 
@@ -107,11 +106,11 @@ Open a new session to pick up the skills. In Codex, invoke `$claudex-route` for 
 ```text
 claudex this feature — plan and implement it
 claudex this plan, mode=review, plan=docs/migration.md, rounds=3
-claudex this feature, builder=codex, reviewer_model=gpt-6-astra
-claudex this feature, builder=claude, reviewer_model=claude-fable-5-1
+claudex this feature, builder=codex, reviewer_model=REVIEWER_MODEL, reviewer_effort=REVIEWER_EFFORT
+claudex this personal plan, mode=review, reviewer=codex
 ```
 
-The third example starts in Claude Code; the fourth starts in Codex. The host selects the opposite reviewer automatically. `codex-review` remains an explicit Codex review command; `codex-build` remains an explicit Codex builder command. For automatic host-based routing, use `claudex-loop`.
+The third example starts in Claude Code. Substitute the resolved model and effort. The last starts in Antigravity and explicitly selects a reviewer. `codex-review` requests a Codex review and `codex-build` requests a Codex builder.
 
 ## Controls
 
@@ -120,11 +119,11 @@ The third example starts in Claude Code; the fourth starts in Codex. The host se
 | `mode` | `full` | `review` starts from an existing plan |
 | `plan` / `PLAN_FILE` | `PLAN.md` | Plan path, carried through every phase |
 | `log` / `LOG_FILE` | `PLAN-REVIEW-LOG.md` | Append-only decision log |
-| `builder` | current host | `claude` or `codex` |
-| `reviewer_model`, `builder_model`, `inspector_model` | each CLI's configuration | Explicit per-role model override |
-| `reviewer_effort`, `builder_effort`, `inspector_effort` | each CLI's configuration | Explicit supported reasoning effort |
-| `rounds` / `MAX_ROUNDS` | `5` | Completed plan-review round cap |
-| `MAX_FIX_ROUNDS` | `2` | Build-fix attempt cap |
+| `builder` | current host | Delegate to `claude` or `codex` |
+| `reviewer_model`, `builder_model`, `inspector_model` | routing policy | Pass the resolved model explicitly |
+| `reviewer_effort`, `builder_effort`, `inspector_effort` | routing policy | Pass supported effort explicitly |
+| `rounds` / `MAX_ROUNDS` | `2` | Completed plan-review round cap unless overridden by preferences or the user |
+| `MAX_FIX_ROUNDS` | `2` | Build-fix cap across writers, subject to the project repair limit |
 | `MAX_INSPECTION_ROUNDS` | `2` | Initial inspection plus one reinspection |
 | `research` | proportionate to task | `none`, `web`, or explicitly authorized `deep` |
 | `inspect` | `on` | `off` is an explicit, logged opt-out |
@@ -139,6 +138,33 @@ The inspected fingerprint covers the Git index as well as the working tree: stag
 A clean structured result does not prove the model is right. The log preserves coverage, limitations and concrete evidence. Zero findings is valid; a large number of findings is not a quality score. `BLOCKED`, execution failures and exhausted round budgets are surfaced rather than converted to approval.
 
 Codex reviews use the read-only shell sandbox and ignore the user's `config.toml`, so configured MCP servers, plugins and hooks do not reach the reviewer; every Codex run also switches off apps and plugins, since those act outside the shell sandbox. Claude reviews expose only file reading/search, with customizations disabled and no MCP tools. These boundaries differ: see [runtime details](skills/claudex-loop/references/runtime.md). Builders use bounded permissions, and delegated builds require a clean checkout. A worktree preserves unrelated work; it is not itself a security sandbox.
+
+## Evaluate past reviews
+
+Run the evaluator on a private directory of runner artifacts. It reads review and inspection `result.json` files and optional host decisions. It prints aggregate JSON locally and never calls a provider.
+
+```sh
+python3 -B scripts/evaluate.py "$HOME/.local/share/claudex/runs"
+```
+
+To include host decisions, save an optional `evaluation.json` alongside a finalized result. Use only finding IDs from that turn. For an archive, pass `--labels PATH` with an object mapping run folder names to the same fields. Use one source per run.
+
+```json
+{
+  "accepted": ["F1"],
+  "rejected": ["F2"],
+  "deferred": ["F3"],
+  "repair_of": "claudex-earlier",
+  "source": "PLAN-REVIEW-LOG.md"
+}
+```
+
+- **Accepted** means the host agreed with the finding or acted on it. **Rejected** includes out-of-scope findings the host dismissed. **Deferred** means work was explicitly postponed or reassigned. Leave unresolved IDs out. Approval alone establishes none of these. A host decision cannot measure missed defects.
+- Add `repair_of` only to a completed re-review of changed work following a completed REVISE in the same checkout and mode. Use the preceding run folder name. Do not link retries or unrelated branches. Chain lengths count linked returns and can span reviewer changes. Unlinked tasks have unknown repair counts.
+- Use `{"failure":"usage_limit"}` only with direct evidence of a usage limit. Failed and unfinished runs count separately. Median seconds cover completed runner turns only and exclude host work.
+- Rows group by host provider, requested reviewer, effort and mode. `observed_match` counts completed runs reporting just that requested model. Compare fresh runs on the same plan and revision or inspected snapshot. Candidate matches still need confirmation of identical scope, prompts and checkout state. Never rank models by approval rate or raw finding count.
+
+Keep run records and private labels outside repositories. For a future comparison, reuse existing authorized runs and check the host's verification evidence before changing routing.
 
 ## Development and verification
 

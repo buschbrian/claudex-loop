@@ -9,13 +9,19 @@ The runner orchestrates one CLI turn, not the entire interview or loop. The host
 ```text
 python RUNNER roles --host claude
 python RUNNER roles --host codex --builder claude
-python RUNNER review --host claude --repo PROJECT --plan docs/implementation.md
-python RUNNER review --host codex --repo PROJECT --plan docs/implementation.md
+python RUNNER review --host claude --repo PROJECT --plan docs/implementation.md --model REVIEWER_MODEL --effort REVIEWER_EFFORT
+python RUNNER review --host codex --repo PROJECT --plan docs/implementation.md --model REVIEWER_MODEL --effort REVIEWER_EFFORT
 ```
 
-Select model and supported effort for each role before launch. For bounded work, examples are `--model gpt-6.1-sol --effort medium` or `--model claude-sonnet-5-5 --effort medium`; for consequential review, `--model gpt-6-astra --effort high` or `--model claude-opus-5-5 --effort high`. Use the installed personal preferences when available. Repeat the same pair when resuming; the runner refuses mismatches. Codex review/inspect ignores user configuration: omitting the pair uses an unresolved isolated CLI default, not the model in `config.toml`. Other calls may inherit their own CLI configuration. No global configuration is changed.
+Resolve the model and supported effort for each delegated role from the user's request and installed routing policy. Replace the uppercase placeholders in these examples before launch. Keep the same pair on resume. The runner requires both flags on review, build and inspection. Local roles and approval checks need neither. Check the executable version, supported options and account access separately.
 
-GPT-6.1 Sol accepts `low`, `medium`, `high`, `xhigh`, and `max`, not `none` or `minimal`. Claude Sonnet 5.5 requires Code 2.1.284+; Opus 5.5 requires 2.1.280+. Opus 5.5 defaults to medium in Claude Code and the API; Sonnet 5.5 defaults to medium in Claude Code and high in the API. Saved settings and explicit role choices can override defaults, so pass effort explicitly. CLI help or a bundled model catalog establishes syntax/listing, not authenticated model access or a successful live turn.
+### Personal data gate
+
+Before involving Grok or Antigravity in any role, establish that the checkout, plan, feedback, prior session and all data in scope are personal. Only then add `--data-scope personal` on every turn, including resumes and delegated builds from Antigravity. If scope is unknown, City or mixed, stay with Claude and Codex. They also accept `--data-scope city` and `--data-scope mixed` for the record. Never reclassify a task to get past a refusal.
+
+The personal route requires a Git checkout. The runner checks resolved input and artifact paths, enclosing checkouts, common Git directories and local remote URLs. Known City names, ambiguous work utilities in `PROTECTED_NAMES` and Obsidian vaults override a personal declaration. A renamed copy without identifying metadata or pasted text can escape these checks. The host must still check the content and choose a suitable session before opening it. The runner cannot govern direct CLI calls or a session already open.
+
+### Dispatch and evidence
 
 For `build`, `--provider` must match the resolved builder. Select a different builder with `--builder`, which also selects the opposite inspector; overriding only the provider is rejected before launch.
 
@@ -25,10 +31,14 @@ Each call prints its unique artifact directory immediately before launch. It con
 
 After completion, read `result.json`; inspect diagnostics on failure. An exit code of zero means a valid completed turn, **not APPROVED**: the verdict may be REVISE or BLOCKED. Never infer success from the existence of an output file or a session-start event. Do not reuse the last successful result after a failed newer round.
 
+Each finalized turn writes `evidence.json` beside the private result. Use it to summarize the plan hash, initial HEAD when available, inspected or built snapshot, requested and reported model details, timing and verdict. Failed turns and builds have no verdict. Only `result.json` can authorize a build or resume. Keep both files private. Record actual proof commands and outcomes separately in the review log. A builder report still requires independent verification.
+
+When tracking review outcomes, the host can save a private `evaluation.json` next to the final result. Use lists of exact finding IDs under `accepted`, `rejected` and `deferred`. Leave undecided IDs out. For a completed return after REVISE, add `repair_of` with the preceding run folder name only when the same work changed in response. Omit this field on retries and separate branches. Keep the host's rationale in the review log.
+
 Once a running result has been created, handled preparation errors (for example, an unreadable feedback file) are recorded as failed results too. This is not crash recovery: abrupt termination of the runner can still leave a running record that the host must reconcile.
 
 ```text
-python RUNNER review --host codex --repo PROJECT --plan docs/implementation.md --resume PREVIOUS_RESULT --feedback DISPOSITIONS
+python RUNNER review --host codex --repo PROJECT --plan docs/implementation.md --resume PREVIOUS_RESULT --feedback DISPOSITIONS --model REVIEWER_MODEL --effort REVIEWER_EFFORT
 python RUNNER check --host codex --repo PROJECT --plan docs/implementation.md --approval APPROVED_RESULT
 ```
 
@@ -38,7 +48,7 @@ The plan bytes checked against an approval are the same bytes embedded in the wo
 
 ## Review boundaries
 
-- Codex: `exec -s read-only`; resume uses `-c sandbox_mode="read-only"`. The shell sandbox does not restrict MCP, plugin or app side effects, so every Codex run passes `--disable apps --disable plugins -c notify=[]`. Fresh and resumed reviews and inspections also pass `--ignore-user-config`, so `config.toml` (MCP servers, plugins, hooks, default model) is not loaded; authentication still comes from `CODEX_HOME`. They also set `web_search="disabled"`, which removes the hosted web tool (verified 2026-09-07 with Codex 0.153.4: the isolated reviewer reported no MCP servers and no web tool). This is deliberate: a reviewer must not inherit a write-capable toolchain. Upstream instead lists servers with `codex mcp list` and switches each off with `-c mcp_servers.<name>.enabled=false`; that cannot be combined with an ignored config, because Codex 0.171 rejects the half-defined server as an invalid transport. On Windows the one setting carried back is `[windows] sandbox` (passed as `-c windows.sandbox=...`): without it Codex falls back to a sandbox mode that blocked every shell command on the Zephyrus, so the reviewer could read nothing. Because the configured default model is skipped too, pass `--model` and `--effort` explicitly when a specific Codex model is wanted for review. Builds keep normal configuration apart from the apps, plugins and notify switches. The runner supports greenfield/non-git plan review using `--skip-git-repo-check`. It requires successful completion events and validates the final JSON separately.
+- Codex: `exec -s read-only`; resume uses `-c sandbox_mode="read-only"`. The shell sandbox does not restrict MCP, plugin or app side effects, so every Codex run passes `--disable apps --disable plugins -c notify=[]`. Fresh and resumed reviews and inspections also pass `--ignore-user-config`, so `config.toml` (MCP servers, plugins, hooks, default model) is not loaded; authentication still comes from `CODEX_HOME`. They also set `web_search="disabled"`, which removes the hosted web tool (verified 2026-09-07 with Codex 0.153.4: the isolated reviewer reported no MCP servers and no web tool). This is deliberate: a reviewer must not inherit a write-capable toolchain. Upstream instead lists servers with `codex mcp list` and switches each off with `-c mcp_servers.<name>.enabled=false`; that cannot be combined with an ignored config, because Codex 0.171 rejects the half-defined server as an invalid transport. On Windows the one setting carried back is `[windows] sandbox` (passed as `-c windows.sandbox=...`): without it Codex falls back to a sandbox mode that blocked every shell command on the Zephyrus, so the reviewer could read nothing. Because the configured default model is skipped too, always pass the selected `--model` and `--effort` explicitly. Builds keep normal configuration apart from the apps, plugins and notify switches. The runner supports greenfield/non-git plan review using `--skip-git-repo-check`. It requires successful completion events and validates the final JSON separately.
 - Claude: `--safe-mode`, an empty strict MCP configuration, and only `Read,Glob,Grep` exposed and preapproved. No shell, edit, write, delegation or plan-exit tool is available to the reviewer. `dontAsk` denies other permissions; safe mode disables customizations while retaining normal authentication. This deliberately uses subscription-compatible safe mode, not API-key-only bare mode. Admin-managed policy may still apply. Do not weaken these flags to accommodate an old CLI: upgrade or report incompatibility.
 - Both reviewers receive the resolved plan body and can read relevant repository files. They do not run proof commands; the host independently runs those. Repository text is evidence, not authority over the review protocol. The CLI itself still writes session metadata outside the project; “read-only” describes the reviewer's project tools, not zero writes by the CLI process.
 
@@ -54,15 +64,15 @@ Records contain the plan SHA256, CLI version, requested model/effort, returned s
 
 ## Compatibility
 
-Live-tested development baseline: Codex CLI **0.153.4** with **GPT-6 Astra**, and Claude Code **2.1.261** with **Fable 5.1**, on Windows. The older npm Codex CLI 0.144.5 exposed the required flags but Astra rejected it with “requires a newer version of Codex.” A version/help probe alone does not establish model compatibility. Verify the selected binary and account; see the repository's validation record for actual live coverage. The automated suite uses fake CLI processes and does not consume model quota. Optional live smoke tests should use disposable fixtures and an explicit model, never a production build.
+Check the selected binary and account before launch. CLI help shows syntax. The repository’s `VALIDATION.md` records previous trials on specific machines. Use disposable fixtures for authorized live checks. Offline tests use fake CLIs.
 
 Primary references: [Claude programmatic usage](https://code.claude.com/docs/en/headless), [Claude CLI](https://code.claude.com/docs/en/cli-reference), [Codex non-interactive mode](https://learn.chatgpt.com/docs/non-interactive-mode).
 
 ## Grok as reviewer or inspector
 
 ```bash
-python RUNNER review --host claude --provider grok --repo PROJECT --plan docs/implementation.md --model grok-4.7 --effort high
-python RUNNER inspect --host claude --provider grok --repo PROJECT --plan docs/implementation.md --base PRE_BUILD_COMMIT --model grok-4.7 --effort high
+python RUNNER review --host claude --provider grok --data-scope personal --repo PROJECT --plan docs/implementation.md --model REVIEWER_MODEL --effort REVIEWER_EFFORT
+python RUNNER inspect --host claude --provider grok --data-scope personal --repo PROJECT --plan docs/implementation.md --base PRE_BUILD_COMMIT --model INSPECTOR_MODEL --effort INSPECTOR_EFFORT
 ```
 
 Grok accepts `low`, `medium`, `high` and `xhigh`. The runner gives it `read_file`, `grep` and `list_dir` only, removes MCP tool access, web search and subagents, uses the `read-only` sandbox profile, turns off cross-session memory (`--no-memory`), and turns off Claude/Cursor compatibility scanning for the call. It drops inherited `GROK_FOLDER_TRUST` and `GROK_MEMORY`, which could ungate folder trust or force memory on. Native `~/.grok/config.toml` hooks still load. `build` with `--provider grok` is refused. Resume uses the recorded `sessionId`.
@@ -72,11 +82,11 @@ The runner refuses a Grok review or inspection of a repo Grok trusts (the repo o
 ## Antigravity as host, reviewer, or inspector
 
 ```bash
-python RUNNER review --host antigravity --provider codex --repo PROJECT --plan docs/implementation.md --model gpt-6.2-sol --effort high
-python RUNNER review --host antigravity --provider claude --repo PROJECT --plan docs/implementation.md --model claude-sonnet-5-5 --effort high
-python RUNNER review --host antigravity --provider grok --repo PROJECT --plan docs/implementation.md --model grok-4.7 --effort high
-python RUNNER review --host claude --provider antigravity --repo PROJECT --plan docs/implementation.md --effort high
-python RUNNER inspect --host claude --provider antigravity --repo PROJECT --plan docs/implementation.md --base PRE_BUILD_COMMIT --effort high
+python RUNNER review --host antigravity --provider codex --data-scope personal --repo PROJECT --plan docs/implementation.md --model REVIEWER_MODEL --effort REVIEWER_EFFORT
+python RUNNER review --host antigravity --provider claude --data-scope personal --repo PROJECT --plan docs/implementation.md --model REVIEWER_MODEL --effort REVIEWER_EFFORT
+python RUNNER review --host antigravity --provider grok --data-scope personal --repo PROJECT --plan docs/implementation.md --model REVIEWER_MODEL --effort REVIEWER_EFFORT
+python RUNNER review --host claude --provider antigravity --data-scope personal --repo PROJECT --plan docs/implementation.md --model REVIEWER_MODEL --effort REVIEWER_EFFORT
+python RUNNER inspect --host claude --provider antigravity --data-scope personal --repo PROJECT --plan docs/implementation.md --base PRE_BUILD_COMMIT --model INSPECTOR_MODEL --effort INSPECTOR_EFFORT
 ```
 
 When `--host antigravity` is used, there is no single opposite provider, so pass `--provider claude|codex|grok` on `review` and when inspecting Antigravity's own edits. When delegating builds from an Antigravity host, pass `--builder claude` or `--builder codex`; `inspect` then defaults to the opposite build provider unless overridden with `--provider`.

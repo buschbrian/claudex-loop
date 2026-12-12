@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -103,6 +104,33 @@ else:
 '''
 
 
+class HandoffExamples(unittest.TestCase):
+    def test_delegated_examples_select_the_role_model_and_effort(self):
+        roles = {"review": "REVIEWER", "build": "BUILDER", "inspect": "INSPECTOR"}
+        seen = set()
+        for doc in (ROOT / "skills/claudex-loop/references").glob("*.md"):
+            for line in doc.read_text(encoding="utf-8").splitlines():
+                if not line.startswith("python RUNNER "):
+                    continue
+                args = shlex.split(line)[2:]
+                if args[0] not in roles:
+                    continue
+                seen.add(args[0])
+                role = roles[args[0]]
+                with self.subTest(doc=doc.name, command=line):
+                    if {"grok", "antigravity"} & set(args):
+                        self.assertEqual(args[args.index("--data-scope") + 1], "personal")
+                    for flag in ("model", "effort"):
+                        option = "--" + flag
+                        self.assertEqual(args.count(option), 1)
+                        self.assertEqual(args[args.index(option) + 1], role + "_" + flag.upper())
+                    args[args.index("--effort") + 1] = "high"
+                    with patch.object(runner, "run", return_value=0) as run:
+                        self.assertEqual(runner.main(args), 0)
+                        run.assert_called_once()
+        self.assertEqual(seen, set(roles))
+
+
 class RunnerTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="claudex-test-")
@@ -127,9 +155,11 @@ class RunnerTests(unittest.TestCase):
     def git(self, *args):
         return subprocess.check_output(["git", *args], cwd=self.repo, stderr=subprocess.PIPE).decode()
 
-    def invoke(self, host="claude", mode="review", case="ok", extra=(), env=None):
+    def invoke(self, host="claude", mode="review", case="ok", extra=(), env=None,
+               scope="personal", pins=("--model", "chosen-model", "--effort", "high")):
+        classification = ["--data-scope", scope] if scope else []
         args = [mode, "--host", host, "--repo", str(self.repo), "--plan", str(self.plan),
-                "--artifacts", str(self.artifacts), *extra]
+                "--artifacts", str(self.artifacts), *pins, *classification, *extra]
         old = set(self.artifacts.glob("*/result.json")) if self.artifacts.exists() else set()
         output, error = io.StringIO(), io.StringIO()
         with patch.object(runner, "cli_prefix", return_value=[sys.executable, str(self.cli)]), \
@@ -140,6 +170,113 @@ class RunnerTests(unittest.TestCase):
         new = set(self.artifacts.glob("*/result.json")) - old if self.artifacts.exists() else set()
         path = next(iter(new)) if new else None
         return code, json.loads(path.read_text()) if path else None, path, error.getvalue()
+
+    def assert_refused(self, message, **kwargs):
+        with patch.object(runner, "execute") as launch:
+            code, record, _, error = self.invoke(**kwargs)
+        launch.assert_not_called()
+        self.assertEqual((code, record), (1, None), error)
+        self.assertIn(message, error)
+        return error
+
+    def test_personal_scope_required_for_every_restricted_role(self):
+        for scope in (None, "city", "mixed"):
+            for extra in (("--provider", "grok"), ("--provider", "antigravity"),
+                          ("--host", "antigravity", "--provider", "codex"), ("--builder", "antigravity")):
+                with self.subTest(scope=scope, args=extra):
+                    self.assert_refused("--data-scope personal", extra=extra, scope=scope)
+
+    def test_city_remote_overrides_personal_claim_but_allows_standard_review(self):
+        self.git("remote", "add", "other", "git@example.invalid:private/MILLcreek-planning-exb.git")
+        with patch.object(Path, "read_bytes", side_effect=AssertionError("read plan before gate")):
+            error = self.assert_refused("City", extra=("--provider", "grok"))
+        self.assertNotIn("private", error)
+        self.git("remote", "set-url", "other", "https://example.invalid/org/parcel-lookup-nomap.git")
+        self.assert_refused("City", host="antigravity", extra=("--provider", "claude"))
+        for host in ("codex", "claude"):
+            self.assertEqual(self.invoke(host, scope="city")[0], 0)
+
+    def test_neutral_worktree_uses_common_git_directory(self):
+        self.repo = self.repo.rename(self.root / "millcreek-example")
+        worktree = self.root / "neutral"
+        self.git("worktree", "add", "--quiet", "--detach", str(worktree))
+        self.repo = worktree
+        self.assert_refused("City", extra=("--provider", "antigravity"))
+
+    def test_protected_external_inputs_and_nested_checkout(self):
+        option = ("--provider", "grok")
+        vault = self.root / "notes"
+        (vault / ".obsidian").mkdir(parents=True)
+        feedback = vault / "dispositions.md"
+        feedback.write_text("Private")
+        self.assert_refused("Vault", extra=option + ("--feedback", str(feedback)))
+        self.repo = self.repo.rename(vault / "nested")
+        self.assert_refused("Vault", extra=option)
+
+    @unittest.skipIf(os.name == "nt", "Windows symlinks may need elevated privileges")
+    def test_symlink_to_city_plan(self):
+        protected = self.root / "static-maps"
+        protected.mkdir()
+        original = self.plan.rename(protected / "plan.md")
+        self.plan.symlink_to(original)
+        self.assert_refused("City", extra=("--provider", "antigravity"))
+
+    def test_personal_resume_rechecks_scope_and_git_identity(self):
+        option = ("--provider", "grok")
+        code, record, path, _ = self.invoke(extra=option)
+        self.assertEqual(code, 0)
+        resume = option + ("--resume", str(path))
+        self.assert_refused("--data-scope", extra=resume, scope=None)
+        record.pop("data_scope")
+        runner.save(path, record)
+        self.assert_refused("Prior session", extra=resume)
+        self.git("remote", "add", "origin", "https://example.invalid/org/example-vault-backup.git")
+        self.assert_refused("City", extra=resume)
+
+    def test_personal_build_cannot_reclassify_a_city_approval(self):
+        _, _, path, _ = self.invoke(scope="city")
+        args = ("--builder", "codex", "--approval", str(path), "--proof", "true")
+        self.assert_refused("City", host="antigravity", mode="build", extra=args)
+        self.assert_refused("either", mode="build", extra=args + ("--unreviewed-spec",))
+
+    def test_non_git_review_only_for_standard_providers(self):
+        self.repo = self.root / "new-project"
+        self.repo.mkdir()
+        self.assert_refused("Git checkout", extra=("--provider", "grok"))
+        code, record, _, _ = self.invoke(scope=None)
+        self.assertEqual(code, 0, record)
+        self.assertIsNone(record["head"])
+
+    def test_unresolved_or_empty_handoffs_never_launch(self):
+        for pins in ((), ("--effort", "low"), ("--model", "chosen"),
+                     ("--model", "REVIEWER_MODEL", "--effort", "high")):
+            self.assert_refused("--model", pins=pins)
+        self.assert_refused("--proof", mode="build", extra=("--unreviewed-spec", "--proof", "  "))
+        self.plan.write_bytes(b"\xef\xbb\xbf \r\n")
+        self.assert_refused("nonempty plan")
+
+    def test_evidence_separates_request_observation_and_proof(self):
+        _, record, path, _ = self.invoke(host="codex", case="revise", scope=None)
+        raw = (path.parent / "evidence.json").read_text()
+        summary = json.loads(raw)
+        self.assertEqual(summary["head"], self.base)
+        self.assertEqual(summary["plan_sha256"], record["plan_sha256"])
+        self.assertEqual(summary["requested_model"], "chosen-model")
+        self.assertEqual(summary["observed_models"], ["claude-test"])
+        self.assertIsNone(summary["effective_model"])
+        self.assertEqual((summary["verdict"], summary["finding_count"]), ("REVISE", 1))
+        self.assertEqual(summary["verification"], "host_verification_required")
+        for private in (SESSION, self.plan.name, self.repo.name, "original until", "Deletion before"):
+            self.assertNotIn(private, raw)
+
+    def test_failed_inspection_evidence_cannot_approve(self):
+        code, record, path, _ = self.invoke(mode="inspect", case="mutate_code", extra=("--base", "HEAD"))
+        self.assertEqual((code, record["response"]["verdict"]), (1, "APPROVED"))
+        summary = json.loads((path.parent / "evidence.json").read_text())
+        self.assertEqual(summary["base"], self.base)
+        self.assertEqual(summary["snapshot_sha256"], record["snapshot"]["sha256"])
+        self.assertEqual(summary["status"], "failed")
+        self.assertIsNone(summary["verdict"])
 
     def test_host_role_defaults_and_builder_override(self):
         self.assertEqual(runner.resolve_roles("claude")["reviewer"], "codex")
@@ -591,6 +728,10 @@ class RunnerTests(unittest.TestCase):
         code, record, path, _ = self.invoke(mode="build", case="build", extra=extra)
         self.assertEqual(code, 0, record)
         self.assertEqual(record["base"], self.base)
+        summary = json.loads((path.parent / "evidence.json").read_text())
+        self.assertTrue(summary["unreviewed_spec"])
+        self.assertIsNone(summary["verdict"])
+        self.assertEqual(summary["verification"], "host_verification_required")
         code, record, _, _ = self.invoke(mode="build", case="build", extra=extra+("--resume", str(path)))
         self.assertEqual(code, 0, record)
         self.assertEqual(record["base"], self.base)
@@ -607,7 +748,7 @@ class RunnerTests(unittest.TestCase):
              patch.dict(os.environ, {"FAKE_CASE": "arrow"}), \
              contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
             code = runner.main(["review", "--host", "codex", "--repo", str(self.repo), "--plan",
-                                str(self.plan), "--artifacts", str(self.artifacts)])
+                                str(self.plan), "--artifacts", str(self.artifacts), "--model", "chosen-model", "--effort", "high"])
         record = json.loads(next(self.artifacts.glob("*/result.json")).read_text(encoding="utf-8"))
         self.assertEqual((code, record["status"]), (0, "completed"))
 
