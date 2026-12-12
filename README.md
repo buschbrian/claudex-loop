@@ -139,6 +139,33 @@ A clean structured result does not prove the model is right. The log preserves c
 
 Codex reviews use the read-only shell sandbox and ignore the user's `config.toml`, so configured MCP servers, plugins and hooks do not reach the reviewer; every Codex run also switches off apps and plugins, since those act outside the shell sandbox. Claude reviews expose only file reading/search, with customizations disabled and no MCP tools. These boundaries differ: see [runtime details](skills/claudex-loop/references/runtime.md). Builders use bounded permissions, and delegated builds require a clean checkout. A worktree preserves unrelated work; it is not itself a security sandbox.
 
+## Evaluate past reviews
+
+Run the evaluator on a private directory of runner artifacts. It reads review and inspection `result.json` files and optional host decisions. It prints aggregate JSON locally and never calls a provider.
+
+```sh
+python3 -B scripts/evaluate.py "$HOME/.local/share/claudex/runs"
+```
+
+To include host decisions, save an optional `evaluation.json` alongside a finalized result. Use only finding IDs from that turn. For an archive, pass `--labels PATH` with an object mapping run folder names to the same fields. Use one source per run.
+
+```json
+{
+  "accepted": ["F1"],
+  "rejected": ["F2"],
+  "deferred": ["F3"],
+  "repair_of": "claudex-earlier",
+  "source": "PLAN-REVIEW-LOG.md"
+}
+```
+
+- **Accepted** means the host agreed with the finding or acted on it. **Rejected** includes out-of-scope findings the host dismissed. **Deferred** means work was explicitly postponed or reassigned. Leave unresolved IDs out. Approval alone establishes none of these. A host decision cannot measure missed defects.
+- Add `repair_of` only to a completed re-review of changed work following a completed REVISE in the same checkout and mode. Use the preceding run folder name. Do not link retries or unrelated branches. Chain lengths count linked returns and can span reviewer changes. Unlinked tasks have unknown repair counts.
+- Use `{"failure":"usage_limit"}` only with direct evidence of a usage limit. Failed and unfinished runs count separately. Median seconds cover completed runner turns only and exclude host work.
+- Rows group by host provider, requested reviewer, effort and mode. `observed_match` counts completed runs reporting just that requested model. Compare fresh runs on the same plan and revision or inspected snapshot. Candidate matches still need confirmation of identical scope, prompts and checkout state. Never rank models by approval rate or raw finding count.
+
+Keep run records and private labels outside repositories. For a future comparison, reuse existing authorized runs and check the host's verification evidence before changing routing.
+
 ## Development and verification
 
 ```text

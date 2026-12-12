@@ -33,6 +33,8 @@ After completion, read `result.json`; inspect diagnostics on failure. An exit co
 
 Each finalized turn writes `evidence.json` beside the private result. Use it to summarize the plan hash, initial HEAD when available, inspected or built snapshot, requested and reported model details, timing and verdict. Failed turns and builds have no verdict. Only `result.json` can authorize a build or resume. Keep both files private. Record actual proof commands and outcomes separately in the review log. A builder report still requires independent verification.
 
+When tracking review outcomes, the host can save a private `evaluation.json` next to the final result. Use lists of exact finding IDs under `accepted`, `rejected` and `deferred`. Leave undecided IDs out. For a completed return after REVISE, add `repair_of` with the preceding run folder name only when the same work changed in response. Omit this field on retries and separate branches. Keep the host's rationale in the review log.
+
 Once a running result has been created, handled preparation errors (for example, an unreadable feedback file) are recorded as failed results too. This is not crash recovery: abrupt termination of the runner can still leave a running record that the host must reconcile.
 
 ```text
