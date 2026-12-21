@@ -13,9 +13,9 @@ python RUNNER review --host claude --repo PROJECT --plan docs/implementation.md
 python RUNNER review --host codex --repo PROJECT --plan docs/implementation.md
 ```
 
-Select model and supported effort for each role before launch. For bounded work, examples are `--model gpt-6.1-sol --effort medium` or `--model claude-sonnet-5-5 --effort medium`; for consequential review, `--model gpt-6-astra --effort high` or `--model claude-opus-5-5 --effort high`. Use the installed personal preferences when available. Repeat the same pair when resuming; the runner refuses mismatches. Codex review/inspect ignores user configuration: omitting the pair uses an unresolved isolated CLI default, not the model in `config.toml`. Other calls may inherit their own CLI configuration. No global configuration is changed.
+Select model and supported effort for each role before launch. For bounded work, examples are `--model gpt-6.2-sol --effort medium` or `--model claude-sonnet-5-6 --effort medium`; for consequential review, `--model gpt-6.3-astra --effort high` or `--model claude-opus-5-6 --effort high`. Use the installed personal preferences when available. Repeat the same pair when resuming; the runner refuses mismatches. Codex review/inspect ignores user configuration: omitting the pair uses an unresolved isolated CLI default, not the model in `config.toml`. Other calls may inherit their own CLI configuration. No global configuration is changed.
 
-GPT-6.1 Sol accepts `low`, `medium`, `high`, `xhigh`, and `max`, not `none` or `minimal`. Claude Sonnet 5.5 requires Code 2.1.284+; Opus 5.5 requires 2.1.280+. Opus 5.5 defaults to medium in Claude Code and the API; Sonnet 5.5 defaults to medium in Claude Code and high in the API. Saved settings and explicit role choices can override defaults, so pass effort explicitly. CLI help or a bundled model catalog establishes syntax/listing, not authenticated model access or a successful live turn.
+GPT-6.2 Sol accepts `low`, `medium`, `high`, `xhigh`, and `max`, not `none` or `minimal`. Claude Opus 5.6 and Sonnet 5.6 require Code 2.1.354+. Both default to medium in Claude Code and the API. Saved settings and explicit role choices can override defaults, so pass effort explicitly. CLI help or a bundled model catalog establishes syntax/listing, not authenticated model access or a successful live turn.
 
 For `build`, `--provider` must match the resolved builder. Select a different builder with `--builder`, which also selects the opposite inspector; overriding only the provider is rejected before launch.
 
@@ -73,7 +73,7 @@ The runner refuses a Grok review or inspection of a repo Grok trusts (the repo o
 
 ```bash
 python RUNNER review --host antigravity --provider codex --repo PROJECT --plan docs/implementation.md --model gpt-6.2-sol --effort high
-python RUNNER review --host antigravity --provider claude --repo PROJECT --plan docs/implementation.md --model claude-sonnet-5-5 --effort high
+python RUNNER review --host antigravity --provider claude --repo PROJECT --plan docs/implementation.md --model claude-sonnet-5-6 --effort high
 python RUNNER review --host antigravity --provider grok --repo PROJECT --plan docs/implementation.md --model grok-4.7 --effort high
 python RUNNER review --host claude --provider antigravity --repo PROJECT --plan docs/implementation.md --effort high
 python RUNNER inspect --host claude --provider antigravity --repo PROJECT --plan docs/implementation.md --base PRE_BUILD_COMMIT --effort high
