@@ -823,7 +823,8 @@ class RunnerTests(unittest.TestCase):
                  patch(target, side_effect=PermissionError("denied")), \
                  patch.object(real_popen, "kill", autospec=True, side_effect=PermissionError("denied")):
                 with self.assertRaisesRegex(runner.RunError, "could not be confirmed stopped"):
-                    runner.execute([sys.executable, "-c", "import time; time.sleep(30)"], "", self.repo, run_dir, 1)
+                    runner.execute([sys.executable, "-c", "import time; time.sleep(30)"],
+                                   "x" * 1_000_000, self.repo, run_dir, 1)
             self.assertLess(time.monotonic() - begin, 20)
             self.assertIsNone(started[0].poll())
         finally:

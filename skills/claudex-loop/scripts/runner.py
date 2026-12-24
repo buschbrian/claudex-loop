@@ -393,15 +393,19 @@ def command(provider: str, mode: str, run_dir: Path, model=None, effort=None,
 def execute(argv: list[str], prompt: str, repo: Path, run_dir: Path, timeout: int,
             env: dict | None = None) -> int:
     """Keep diagnostics and terminate the process tree on timeout/interruption."""
-    with (run_dir / "stdout.txt").open("wb") as out, (run_dir / "stderr.txt").open("wb") as err:
+    with (run_dir / "stdout.txt").open("wb") as out, (run_dir / "stderr.txt").open("wb") as err, \
+            tempfile.TemporaryFile(dir=run_dir) as stdin:
+        # A file, not a pipe: on Windows, writing to a CLI that never reads can block past the timeout.
+        stdin.write(prompt.encode("utf-8"))
+        stdin.seek(0)
         options = {"start_new_session": True} if os.name != "nt" else {
             "creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
         # GUEST_ENV tells a delegated agent's own copy of this runner not to call further agents.
         # No "with": leaving that block waits without a limit for a process that would not die.
-        proc = subprocess.Popen(argv, cwd=repo, stdin=subprocess.PIPE, stdout=out, stderr=err,
+        proc = subprocess.Popen(argv, cwd=repo, stdin=stdin, stdout=out, stderr=err,
                                 env={**(os.environ if env is None else env), GUEST_ENV: "1"}, **options)
         try:
-            proc.communicate(prompt.encode("utf-8"), timeout=timeout)
+            proc.wait(timeout=timeout)
         except (subprocess.TimeoutExpired, KeyboardInterrupt, OSError) as exc:
             stopped = True
             try:
@@ -420,9 +424,6 @@ def execute(argv: list[str], prompt: str, repo: Path, run_dir: Path, timeout: in
             raise RunError("Run timed out or was interrupted; no approval recorded." + (
                 "" if stopped else f" The CLI (pid {proc.pid}) could not be confirmed stopped: check for "
                 "a leftover process before retrying.")) from exc
-        finally:
-            with contextlib.suppress(OSError):
-                proc.stdin.close()
         return proc.returncode
 
 
