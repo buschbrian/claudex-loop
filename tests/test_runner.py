@@ -872,6 +872,7 @@ class RunnerTests(unittest.TestCase):
         self.assertFalse(any(a.startswith("mcp_servers.") for a in argv))
         self.assertNotIn("disabled_mcp_servers", record)
 
+    @unittest.skipIf(sys.version_info < (3, 11), "The sandbox mode is read with tomllib")
     def test_codex_windows_sandbox_mode_survives_ignored_config(self):
         # --ignore-user-config drops [windows] sandbox; without it Windows Codex blocked every read.
         home = self.root / "codex-home"
