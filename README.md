@@ -137,7 +137,7 @@ The inspected fingerprint covers the Git index as well as the working tree: stag
 
 A clean structured result does not prove the model is right. The log preserves coverage, limitations and concrete evidence. Zero findings is valid; a large number of findings is not a quality score. `BLOCKED`, execution failures and exhausted round budgets are surfaced rather than converted to approval.
 
-Codex reviews use the read-only shell sandbox and ignore the user's `config.toml`, so configured MCP servers, plugins and hooks do not reach the reviewer; every Codex run also switches off apps and plugins, since those act outside the shell sandbox. Claude reviews expose only file reading/search, with customizations disabled and no MCP tools. These boundaries differ: see [runtime details](skills/claudex-loop/references/runtime.md). Builders use bounded permissions, and delegated builds require a clean checkout. A worktree preserves unrelated work; it is not itself a security sandbox.
+Codex reviews use the read-only shell sandbox and ignore the user's `config.toml`, so configured MCP servers, plugins and hooks do not reach the reviewer; every Codex run also switches off apps, plugins, user hooks and saved command rules, and Codex builds turn off every MCP server and extra writable folder, since those act outside the shell sandbox. Claude reviews expose only file reading/search, with customizations disabled and no MCP tools. These boundaries differ: see [runtime details](skills/claudex-loop/references/runtime.md). Builders use bounded permissions, and delegated builds require a clean checkout. A worktree preserves unrelated work; it is not itself a security sandbox.
 
 ## Evaluate past reviews
 

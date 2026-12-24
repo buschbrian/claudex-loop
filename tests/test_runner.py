@@ -10,6 +10,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -17,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("runner", ROOT / "skills/claudex-loop/scripts/runner.py")
 runner = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(runner)
+os.environ.pop(runner.GUEST_ENV, None)  # these tests may run as a delegated proof command
 SESSION = "12345678-1234-4567-8123-123456789abc"
 GOOD = {"verdict": "APPROVED", "summary": "The supplied acceptance criteria are consistent.",
         "findings": [], "coverage": ["docs/custom plan.md"], "limitations": []}
@@ -804,16 +806,42 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(len(list((home / ".local/share/claudex/runs").glob("claudex-*/result.json"))), 1)
 
-    def test_timeout_reports_a_process_it_could_not_stop(self):
+    def test_timeout_reports_a_process_it_could_not_stop_without_waiting_for_it(self):
         run_dir = self.root / "timeout-run"
         run_dir.mkdir()
-        real_kill = subprocess.Popen.kill
+        started = []
+        real_popen = subprocess.Popen
+
+        def launch(*args, **kwargs):
+            started.append(real_popen(*args, **kwargs))
+            return started[-1]
         target = "subprocess.run" if os.name == "nt" else "os.killpg"
-        with patch(target, side_effect=PermissionError("denied")), \
-             patch.object(subprocess.Popen, "kill", autospec=True, side_effect=real_kill) as kill:
-            with self.assertRaisesRegex(runner.RunError, "could not be confirmed stopped"):
-                runner.execute([sys.executable, "-c", "import time; time.sleep(30)"], "", self.repo, run_dir, 1)
-        kill.assert_called()
+        real_kill = real_popen.kill
+        begin = time.monotonic()
+        try:
+            with patch.object(runner.subprocess, "Popen", side_effect=launch), \
+                 patch(target, side_effect=PermissionError("denied")), \
+                 patch.object(real_popen, "kill", autospec=True, side_effect=PermissionError("denied")):
+                with self.assertRaisesRegex(runner.RunError, "could not be confirmed stopped"):
+                    runner.execute([sys.executable, "-c", "import time; time.sleep(30)"], "", self.repo, run_dir, 1)
+            self.assertLess(time.monotonic() - begin, 20)
+            self.assertIsNone(started[0].poll())
+        finally:
+            for proc in started:
+                real_kill(proc)
+                proc.wait(timeout=10)
+
+    def test_delegated_agents_are_marked_and_cannot_call_the_runner(self):
+        run_dir = self.root / "guest-run"
+        run_dir.mkdir()
+        show = [sys.executable, "-c", "import os; print(os.environ['CLAUDEX_GUEST'], os.environ.get('KEEP'))"]
+        self.assertEqual(runner.execute(show, "", self.repo, run_dir, 30, {**os.environ, "KEEP": "yes"}), 0)
+        self.assertEqual((run_dir / "stdout.txt").read_text().split(), ["1", "yes"])
+        for mode in ("review", "build", "inspect"):
+            with self.subTest(mode=mode):
+                code, record, _, error = self.invoke(mode=mode, env={"CLAUDEX_GUEST": "1"})
+                self.assertEqual((code, record), (1, None))
+                self.assertIn("does not call other agents", error)
 
     def test_review_schema_limits_severity(self):
         severity = runner.REVIEW_SCHEMA["properties"]["findings"]["items"]["properties"]["severity"]

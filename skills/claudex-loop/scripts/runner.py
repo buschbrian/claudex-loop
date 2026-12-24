@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -30,6 +31,7 @@ GROK_REVIEW_ENV = {f"GROK_{vendor}_{cell}_ENABLED": "false" for vendor in ("CLAU
 GROK_REVIEW_DROP = ("GROK_FOLDER_TRUST", "GROK_MEMORY")
 # Session-only rules denying shell, write, network URL and MCP tools during agy review/inspect.
 ANTIGRAVITY_REVIEW_DENY = ["command(*)", "write_file(*)", "read_url(*)", "execute_url(*)", "mcp(*)"]
+GUEST_ENV = "CLAUDEX_GUEST"
 SEVERITIES = ("high", "medium", "low")
 REVIEW_SCHEMA = {
     "type": "object", "additionalProperties": False,
@@ -394,27 +396,34 @@ def execute(argv: list[str], prompt: str, repo: Path, run_dir: Path, timeout: in
     with (run_dir / "stdout.txt").open("wb") as out, (run_dir / "stderr.txt").open("wb") as err:
         options = {"start_new_session": True} if os.name != "nt" else {
             "creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
-        with subprocess.Popen(argv, cwd=repo, stdin=subprocess.PIPE, stdout=out, stderr=err,
-                              env=env, **options) as proc:
+        # GUEST_ENV tells a delegated agent's own copy of this runner not to call further agents.
+        # No "with": leaving that block waits without a limit for a process that would not die.
+        proc = subprocess.Popen(argv, cwd=repo, stdin=subprocess.PIPE, stdout=out, stderr=err,
+                                env={**(os.environ if env is None else env), GUEST_ENV: "1"}, **options)
+        try:
+            proc.communicate(prompt.encode("utf-8"), timeout=timeout)
+        except (subprocess.TimeoutExpired, KeyboardInterrupt, OSError) as exc:
+            stopped = True
             try:
-                proc.communicate(prompt.encode("utf-8"), timeout=timeout)
-            except (subprocess.TimeoutExpired, KeyboardInterrupt, OSError) as exc:
-                stopped = True
-                try:
-                    if os.name == "nt":
-                        stopped = subprocess.run(
-                            ["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True, timeout=20,
-                            creationflags=subprocess.CREATE_NO_WINDOW).returncode == 0
-                    else:
-                        os.killpg(proc.pid, signal.SIGKILL)
-                    proc.wait(timeout=10)
-                except (OSError, subprocess.SubprocessError):
-                    stopped = False
+                if os.name == "nt":
+                    stopped = subprocess.run(
+                        ["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True, timeout=20,
+                        creationflags=subprocess.CREATE_NO_WINDOW).returncode == 0
+                else:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait(timeout=10)
+            except (OSError, subprocess.SubprocessError):
+                stopped = False
+                with contextlib.suppress(OSError, subprocess.SubprocessError):
                     proc.kill()
-                raise RunError("Run timed out or was interrupted; no approval recorded." + (
-                    "" if stopped else f" The CLI (pid {proc.pid}) could not be confirmed stopped: check for "
-                    "a leftover process before retrying.")) from exc
-            return proc.returncode
+                    proc.wait(timeout=5)
+            raise RunError("Run timed out or was interrupted; no approval recorded." + (
+                "" if stopped else f" The CLI (pid {proc.pid}) could not be confirmed stopped: check for "
+                "a leftover process before retrying.")) from exc
+        finally:
+            with contextlib.suppress(OSError):
+                proc.stdin.close()
+        return proc.returncode
 
 
 def codex_effective_settings(session: str) -> dict:
@@ -776,6 +785,9 @@ def main(argv=None) -> int:
     try:
         if args.timeout < 1:
             raise RunError("Timeout must be positive.")
+        if os.environ.get(GUEST_ENV) and args.mode in ("review", "build", "inspect"):
+            raise RunError("This agent was itself called by the runner, and a delegated agent does not call "
+                           "other agents. Do the task yourself.")
         if args.mode == "roles":
             print(json.dumps(resolve_roles(args.host, args.provider, args.builder), indent=2))
             return 0
