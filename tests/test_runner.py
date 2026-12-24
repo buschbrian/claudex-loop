@@ -26,6 +26,9 @@ import json, os, pathlib, sys, time
 if '--version' in sys.argv:
     print('fake-cli 1.0')
     sys.exit(0)
+if sys.argv[1:3] == ['mcp', 'list']:
+    print(os.environ.get('FAKE_MCP', '[]'))
+    sys.exit(0)
 prompt = sys.stdin.read()
 case = os.environ.get('FAKE_CASE', 'ok')
 if case == 'timeout':
@@ -758,8 +761,63 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(claude[claude.index("--mcp-config") + 1], '{"mcpServers":{}}')
         self.assertIn("--strict-mcp-config", claude)
         codex = runner.command("codex", "build", self.root)
-        self.assertEqual(codex.count("--disable"), 2)
+        self.assertEqual(codex.count("--disable"), 3)
         self.assertIn("notify=[]", codex)
+
+    def test_codex_turns_ignore_user_hooks_and_saved_command_rules(self):
+        for mode in ("review", "inspect", "build"):
+            for session in (None, SESSION) if mode != "inspect" else (None,):
+                with self.subTest(mode=mode, session=session):
+                    args = runner.command("codex", mode, self.root, session=session)
+                    self.assertEqual(args[args.index("hooks") - 1], "--disable")
+                    self.assertIn("--ignore-rules", args)
+                    self.assertEqual("sandbox_workspace_write.writable_roots=[]" in args, mode == "build")
+
+    def test_codex_build_switches_off_every_enabled_mcp_server(self):
+        extra = ("--builder", "codex", "--unreviewed-spec", "--proof", "python -m unittest")
+        servers = [{"name": "chrome-devtools", "enabled": True}, {"name": "off", "enabled": False}, {"name": "bare"}]
+        code, record, path, _ = self.invoke(mode="build", case="build", extra=extra,
+                                            env={"FAKE_MCP": json.dumps(servers)})
+        self.assertEqual(code, 0, record)
+        self.assertEqual(record["disabled_mcp_servers"], ["chrome-devtools", "bare"])
+        argv = json.loads((path.parent / "command.json").read_text(encoding="utf-8"))
+        self.assertIn("mcp_servers.chrome-devtools.enabled=false", argv)
+        self.assertIn("mcp_servers.bare.enabled=false", argv)
+        self.assertNotIn("mcp_servers.off.enabled=false", argv)
+
+    def test_codex_build_fails_closed_when_mcp_listing_is_unusable(self):
+        extra = ("--builder", "codex", "--unreviewed-spec", "--proof", "python -m unittest")
+        for listing in ("not json", "{}", '["name"]', '[{"name": "a.b", "enabled": true}]', '[{"enabled": true}]'):
+            with self.subTest(listing=listing), patch.object(runner, "execute") as launch:
+                code, record, _, _ = self.invoke(mode="build", extra=extra, env={"FAKE_MCP": listing})
+                self.assertEqual((code, record["status"]), (1, "failed"))
+                launch.assert_not_called()
+
+    def test_default_records_stay_out_of_the_temp_folder(self):
+        # A Codex build can write to the temp folder, and approvals live in these records.
+        home = self.root / "home"
+        with patch.object(runner, "cli_prefix", return_value=[sys.executable, str(self.cli)]), \
+             patch.object(Path, "home", return_value=home), patch.dict(os.environ, {"FAKE_CASE": "ok"}), \
+             contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            code = runner.main(["review", "--host", "claude", "--repo", str(self.repo), "--plan", str(self.plan),
+                                "--model", "chosen-model", "--effort", "high"])
+        self.assertEqual(code, 0)
+        self.assertEqual(len(list((home / ".local/share/claudex/runs").glob("claudex-*/result.json"))), 1)
+
+    def test_timeout_reports_a_process_it_could_not_stop(self):
+        run_dir = self.root / "timeout-run"
+        run_dir.mkdir()
+        real_kill = subprocess.Popen.kill
+        target = "subprocess.run" if os.name == "nt" else "os.killpg"
+        with patch(target, side_effect=PermissionError("denied")), \
+             patch.object(subprocess.Popen, "kill", autospec=True, side_effect=real_kill) as kill:
+            with self.assertRaisesRegex(runner.RunError, "could not be confirmed stopped"):
+                runner.execute([sys.executable, "-c", "import time; time.sleep(30)"], "", self.repo, run_dir, 1)
+        kill.assert_called()
+
+    def test_review_schema_limits_severity(self):
+        severity = runner.REVIEW_SCHEMA["properties"]["findings"]["items"]["properties"]["severity"]
+        self.assertEqual(severity["enum"], ["high", "medium", "low"])
 
     def test_staged_rename_lists_old_path_as_deleted(self):
         self.git("mv", "delete.py", "moved.py")
@@ -781,7 +839,7 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(code, 0)
         argv = json.loads((Path(record["artifacts"]) / "command.json").read_text(encoding="utf-8"))
         self.assertIn("--ignore-user-config", argv)
-        self.assertEqual(argv.count("--disable"), 2)
+        self.assertEqual(argv.count("--disable"), 3)
         self.assertIn("notify=[]", argv)
         self.assertFalse(any(a.startswith("mcp_servers.") for a in argv))
         self.assertNotIn("disabled_mcp_servers", record)
