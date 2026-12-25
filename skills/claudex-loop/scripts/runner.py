@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -30,6 +31,8 @@ GROK_REVIEW_ENV = {f"GROK_{vendor}_{cell}_ENABLED": "false" for vendor in ("CLAU
 GROK_REVIEW_DROP = ("GROK_FOLDER_TRUST", "GROK_MEMORY")
 # Session-only rules denying shell, write, network URL and MCP tools during agy review/inspect.
 ANTIGRAVITY_REVIEW_DENY = ["command(*)", "write_file(*)", "read_url(*)", "execute_url(*)", "mcp(*)"]
+GUEST_ENV = "CLAUDEX_GUEST"
+SEVERITIES = ("high", "medium", "low")
 REVIEW_SCHEMA = {
     "type": "object", "additionalProperties": False,
     "properties": {
@@ -37,8 +40,9 @@ REVIEW_SCHEMA = {
         "summary": {"type": "string"},
         "findings": {"type": "array", "items": {
             "type": "object", "additionalProperties": False,
-            "properties": {key: {"type": "string"} for key in
-                           ("id", "severity", "path", "evidence", "fix")},
+            "properties": {key: ({"type": "string", "enum": list(SEVERITIES)} if key == "severity"
+                                 else {"type": "string"})
+                           for key in ("id", "severity", "path", "evidence", "fix")},
             "required": ["id", "severity", "path", "evidence", "fix"],
         }},
         "coverage": {"type": "array", "items": {"type": "string"}},
@@ -243,7 +247,7 @@ def validate_review(value) -> dict:
             raise RunError("Invalid finding fields.")
         if any(not isinstance(v, str) or not v.strip() for v in finding.values()):
             raise RunError("Every finding needs an id, severity, path, evidence and fix.")
-        if finding["id"] in ids or finding["severity"] not in ("high", "medium", "low"):
+        if finding["id"] in ids or finding["severity"] not in SEVERITIES:
             raise RunError("Finding IDs must be unique; severity must be high, medium or low.")
         ids.add(finding["id"])
     material = any(f["severity"] in ("high", "medium") for f in value["findings"])
@@ -273,8 +277,28 @@ def codex_windows_sandbox(home: Path | None = None, windows: bool = os.name == "
     return mode if isinstance(mode, str) and mode and all(c.isalnum() or c in "_-" for c in mode) else None
 
 
+def codex_mcp_servers(prefix: list[str], repo: Path) -> list[str]:
+    """Name every enabled MCP server so a build can switch each one off. Fails closed.
+
+    Reviews ignore config.toml instead. Builds keep it, and MCP tools act outside the sandbox.
+    """
+    probe = subprocess.run(prefix + ["mcp", "list", "--json", "--disable", "apps", "--disable", "plugins"],
+                           cwd=repo, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+    try:
+        servers = json.loads(probe.stdout) if probe.returncode == 0 else None
+    except ValueError:
+        servers = None
+    if not isinstance(servers, list) or any(not isinstance(s, dict) for s in servers):
+        raise RunError("Could not list Codex MCP servers; refusing to build with unknown tools loaded.")
+    names = [s.get("name") for s in servers if s.get("enabled") is not False]
+    if any(not isinstance(n, str) or not n or not all(c.isascii() and (c.isalnum() or c in "_-") for c in n)
+           for n in names):
+        raise RunError("Codex listed an MCP server name that cannot be disabled safely.")
+    return names
+
+
 def command(provider: str, mode: str, run_dir: Path, model=None, effort=None,
-            session=None, plan: Path | None = None) -> list[str]:
+            session=None, plan: Path | None = None, mcp_off: list[str] | tuple = ()) -> list[str]:
     review = mode != "build"
     if provider == "codex":
         args = ["exec"] + (["resume", session] if session else [])
@@ -283,7 +307,9 @@ def command(provider: str, mode: str, run_dir: Path, model=None, effort=None,
                  ["-s", "read-only" if review else "workspace-write"])
         args += ["-c", 'approval_policy="never"', "--json", "-o", str(run_dir / "reply.txt")]
         # Plugins/apps (computer use, browser) and the notify hook act outside the sandbox.
-        args += ["--disable", "apps", "--disable", "plugins", "-c", "notify=[]"]
+        args += ["--disable", "apps", "--disable", "plugins", "--disable", "hooks", "-c", "notify=[]"]
+        # A saved "always allow" command rule would run outside the sandbox.
+        args += ["--ignore-rules"]
         if review:
             # The shell sandbox does not govern MCP side effects, so a reviewer must not
             # inherit config.toml (MCP servers, plugins, hooks). Auth still uses CODEX_HOME;
@@ -294,6 +320,11 @@ def command(provider: str, mode: str, run_dir: Path, model=None, effort=None,
             windows_sandbox = codex_windows_sandbox()
             if windows_sandbox:
                 args += ["-c", f'windows.sandbox="{windows_sandbox}"']
+        else:
+            # The checkout is the only project a builder writes, whatever extra roots the user has saved.
+            args += ["-c", "sandbox_workspace_write.writable_roots=[]"]
+            for name in mcp_off:
+                args += ["-c", f"mcp_servers.{name}.enabled=false"]
         if model:
             args += ["-m", model]
         if effort:
@@ -362,22 +393,38 @@ def command(provider: str, mode: str, run_dir: Path, model=None, effort=None,
 def execute(argv: list[str], prompt: str, repo: Path, run_dir: Path, timeout: int,
             env: dict | None = None) -> int:
     """Keep diagnostics and terminate the process tree on timeout/interruption."""
-    with (run_dir / "stdout.txt").open("wb") as out, (run_dir / "stderr.txt").open("wb") as err:
+    with (run_dir / "stdout.txt").open("wb") as out, (run_dir / "stderr.txt").open("wb") as err, \
+            tempfile.TemporaryFile(dir=run_dir) as stdin:
+        # A file, not a pipe: on Windows, writing to a CLI that never reads can block past the timeout.
+        stdin.write(prompt.encode("utf-8"))
+        stdin.seek(0)
         options = {"start_new_session": True} if os.name != "nt" else {
             "creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
-        with subprocess.Popen(argv, cwd=repo, stdin=subprocess.PIPE, stdout=out, stderr=err,
-                              env=env, **options) as proc:
+        # GUEST_ENV tells a delegated agent's own copy of this runner not to call further agents.
+        # No "with": leaving that block waits without a limit for a process that would not die.
+        proc = subprocess.Popen(argv, cwd=repo, stdin=stdin, stdout=out, stderr=err,
+                                env={**(os.environ if env is None else env), GUEST_ENV: "1"}, **options)
+        try:
+            proc.wait(timeout=timeout)
+        except (subprocess.TimeoutExpired, KeyboardInterrupt, OSError) as exc:
+            stopped = True
             try:
-                proc.communicate(prompt.encode("utf-8"), timeout=timeout)
-            except (subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
                 if os.name == "nt":
-                    subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
-                                   capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+                    stopped = subprocess.run(
+                        ["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True, timeout=20,
+                        creationflags=subprocess.CREATE_NO_WINDOW).returncode == 0
                 else:
                     os.killpg(proc.pid, signal.SIGKILL)
-                proc.wait()
-                raise RunError("Run timed out or was interrupted; no approval recorded.") from exc
-            return proc.returncode
+                proc.wait(timeout=10)
+            except (OSError, subprocess.SubprocessError):
+                stopped = False
+                with contextlib.suppress(OSError, subprocess.SubprocessError):
+                    proc.kill()
+                    proc.wait(timeout=5)
+            raise RunError("Run timed out or was interrupted; no approval recorded." + (
+                "" if stopped else f" The CLI (pid {proc.pid}) could not be confirmed stopped: check for "
+                "a leftover process before retrying.")) from exc
+        return proc.returncode
 
 
 def codex_effective_settings(session: str) -> dict:
@@ -549,7 +596,8 @@ def run(args) -> int:
     if provider == "antigravity" and args.mode == "build":
         raise RunError("Antigravity reviews and inspects via agy only; build in the host Antigravity "
                        "session or choose claude/codex to build.")
-    root = Path(args.artifacts).resolve() if args.artifacts else Path(tempfile.gettempdir()).resolve()
+    # Not the temp folder: a Codex build can write there, and approvals live in these records.
+    root = (Path(args.artifacts) if args.artifacts else Path.home() / ".local/share/claudex/runs").resolve()
     feedback_path = Path(args.feedback).resolve() if args.feedback else None
     personal_only = bool({args.host, roles["builder"], provider} & {"grok", "antigravity"})
     if args.mode != "check":
@@ -674,8 +722,11 @@ def run(args) -> int:
             raise RunError("CLI version probe failed. Check the resolved executable before retrying.")
         record["cli_version"] = version.stdout.decode("utf-8", errors="replace").strip()
         record["executable"] = prefix
+        mcp_off = codex_mcp_servers(prefix, repo) if provider == "codex" and args.mode == "build" else []
+        if mcp_off:
+            record["disabled_mcp_servers"] = mcp_off
         argv = prefix + command(provider, args.mode, run_dir, args.model, args.effort,
-                                previous["session_id"] if previous else None, plan)
+                                previous["session_id"] if previous else None, plan, mcp_off)
         save(run_dir / "command.json", argv)
         print(json.dumps({"provider": provider, "model": args.model,
                           "mode": args.mode, "artifacts": str(run_dir)}), flush=True)
@@ -735,6 +786,9 @@ def main(argv=None) -> int:
     try:
         if args.timeout < 1:
             raise RunError("Timeout must be positive.")
+        if os.environ.get(GUEST_ENV) and args.mode in ("review", "build", "inspect"):
+            raise RunError("This agent was itself called by the runner, and a delegated agent does not call "
+                           "other agents. Do the task yourself.")
         if args.mode == "roles":
             print(json.dumps(resolve_roles(args.host, args.provider, args.builder), indent=2))
             return 0
